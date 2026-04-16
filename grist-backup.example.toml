@@ -20,7 +20,7 @@ backup_dir = "~/grist_backups"
 #   ["team", "workspace"]           → backup_dir/{team}/{workspace}/...
 # "team" and "workspace" require an API call to resolve — if unavailable,
 # that level is silently dropped for the affected doc.
-subdirs = ["team"]
+subdirs = ["team", "workspace"]
 
 # Named account entries. Use the name with the -a/--account CLI flag,
 # or back them all up at once with --all.
@@ -47,3 +47,35 @@ name = "budget_override"
 #
 # [[accounts.work.docs]]
 # id = "mno345PQR678"
+
+# --- Auto-discovery ---
+# Instead of listing docs explicitly, let the tool fetch them via the API.
+# The selection is hierarchical: everything, OR one or more teams (whole)
+# OR specific workspaces within a team.
+# CLI flag `--discover` forces discovery at runtime (overrides the config).
+
+# [accounts.everything]
+# api_key = "API_KEY"
+# server  = "https://docs.getgrist.com"
+# discover = true                                  # every accessible doc
+
+# Inline form: list of entries, each scopes to a team (with optional workspaces)
+# [accounts.scoped]
+# api_key = "API_KEY"
+# server  = "https://mycompany.getgrist.com"
+# discover = [
+#   { team = "MyCompany" },                                        # whole team
+#   { team = "PartnerOrg", workspaces = ["Finance", "Product"] },  # scoped
+# ]
+
+# Array-of-tables form (equivalent, more readable for many entries)
+# [accounts.scoped2]
+# api_key = "API_KEY"
+# server  = "https://mycompany.getgrist.com"
+#
+# [[accounts.scoped2.discover]]
+# team = "MyCompany"
+#
+# [[accounts.scoped2.discover]]
+# team = "PartnerOrg"
+# workspaces = ["Finance", "Product"]

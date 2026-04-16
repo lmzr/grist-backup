@@ -37,12 +37,32 @@ class DocRef:
 
 
 @dataclass
+class DiscoverEntry:
+    """One scoped entry for hierarchical auto-discovery.
+
+    `workspaces is None` means "the whole team".
+    `workspaces = [names...]` scopes to specific workspaces in that team.
+    """
+
+    team: str
+    workspaces: list[str] | None = None
+
+
+@dataclass
 class AccountConfig:
-    """Configuration for a named Grist account (API key + server + docs)."""
+    """Configuration for a named Grist account (API key + server + docs).
+
+    `discover` controls auto-discovery via the Grist API:
+        - False (default): use the explicit `docs` list
+        - True: discover all docs accessible to the API key
+        - list[DiscoverEntry]: discover docs scoped to the listed teams
+          (and optionally to workspaces within those teams)
+    """
 
     api_key: str
     server: str
     docs: list[DocRef] = field(default_factory=list)
+    discover: bool | list[DiscoverEntry] = False
 
 
 def find_config(override: str | None = None) -> Path:
@@ -127,7 +147,98 @@ def get_account_config(config: dict, account_name: str) -> AccountConfig:
             raise ConfigError(msg)
         docs.append(DocRef(id=doc_id, name=doc_name))
 
-    return AccountConfig(api_key=api_key, server=server, docs=docs)
+    discover = _parse_discover(entry.get("discover"), account_name)
+
+    return AccountConfig(api_key=api_key, server=server, docs=docs, discover=discover)
+
+
+def _parse_discover(raw: object, account_name: str) -> bool | list[DiscoverEntry]:
+    """Validate and normalize the `discover` config value for an account.
+
+    Accepted forms:
+      - bool: True = everything, False = no discovery
+      - list of tables: each {team, workspaces?} entry
+
+    Deduplication: if the same team appears both as "whole team" (no
+    workspaces) and as workspace-scoped, the whole-team entry wins and
+    the scoped entries are dropped (logged at info level). Multiple
+    workspace-scoped entries for the same team have their workspace
+    lists merged.
+    """
+    if raw is None or raw is False:
+        return False
+    if raw is True:
+        return True
+    if not isinstance(raw, list):
+        msg = (
+            f"Account '{account_name}' 'discover' must be bool or list of "
+            f"{{team, workspaces?}} entries, got {type(raw).__name__}"
+        )
+        raise ConfigError(msg)
+
+    parsed: dict[str, list[str] | None] = {}
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            msg = (
+                f"Account '{account_name}' discover[{i}] must be a table "
+                "with 'team' (and optional 'workspaces'), got "
+                f"{type(entry).__name__}"
+            )
+            raise ConfigError(msg)
+        team = entry.get("team")
+        if not isinstance(team, str) or not team:
+            msg = (
+                f"Account '{account_name}' discover[{i}] missing "
+                "required 'team' field (non-empty string)"
+            )
+            raise ConfigError(msg)
+        workspaces_raw = entry.get("workspaces")
+        workspaces: list[str] | None
+        if workspaces_raw is None:
+            workspaces = None
+        elif isinstance(workspaces_raw, list):
+            for j, w in enumerate(workspaces_raw):
+                if not isinstance(w, str) or not w:
+                    msg = (
+                        f"Account '{account_name}' discover[{i}].workspaces[{j}] "
+                        "must be a non-empty string"
+                    )
+                    raise ConfigError(msg)
+            workspaces = list(workspaces_raw)
+        else:
+            msg = (
+                f"Account '{account_name}' discover[{i}].workspaces "
+                "must be a list of strings"
+            )
+            raise ConfigError(msg)
+
+        unexpected = set(entry.keys()) - {"team", "workspaces"}
+        if unexpected:
+            msg = (
+                f"Account '{account_name}' discover[{i}] has unexpected "
+                f"keys: {sorted(unexpected)}"
+            )
+            raise ConfigError(msg)
+
+        if team in parsed:
+            existing = parsed[team]
+            if existing is None or workspaces is None:
+                if existing is not None:
+                    logger.info(
+                        "Account '%s' discover: team '%s' already covered as "
+                        "whole team, dropping workspace-scoped entry",
+                        account_name,
+                        team,
+                    )
+                parsed[team] = None
+            else:
+                for w in workspaces:
+                    if w not in existing:
+                        existing.append(w)
+        else:
+            parsed[team] = workspaces
+
+    return [DiscoverEntry(team=t, workspaces=w) for t, w in parsed.items()]
 
 
 def list_account_names(config: dict) -> list[str]:

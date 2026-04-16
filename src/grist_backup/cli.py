@@ -9,14 +9,17 @@ from pathlib import Path
 
 from grist_backup import __version__
 from grist_backup.api import (
+    DiscoveryError,
     DocMetadata,
     DownloadError,
     download_document,
+    fetch_account_docs,
     fetch_doc_metadata,
 )
 from grist_backup.config import (
     AccountConfig,
     ConfigError,
+    DiscoverEntry,
     DocRef,
     find_config,
     get_account_config,
@@ -80,6 +83,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable xz/lzma compression (default: compress)",
     )
+    parser.add_argument(
+        "--discover",
+        action="store_true",
+        help="Auto-discover all accessible docs via the API (overrides config)",
+    )
     return parser
 
 
@@ -89,36 +97,41 @@ def _default_filename(doc_name: str, *, compress: bool) -> str:
     return f"{_sanitize(doc_name)}_{now}{suffix}"
 
 
-def _needs_api_metadata(doc: DocRef, subdirs: list[str]) -> bool:
-    """True if we need to call the metadata endpoint for this doc."""
-    if doc.name is None:
-        return True
-    return any(s in ("team", "workspace") for s in subdirs)
-
-
 def _resolve_doc_context(
     doc: DocRef,
     account_name: str,
     account: AccountConfig,
     subdirs: list[str],
+    hint: DocMetadata,
 ) -> tuple[str, list[str]]:
     """Resolve the final doc name and subdir path components.
 
-    Fetches API metadata only when needed. Returns (doc_name, subdir_parts)
-    where subdir_parts is already sanitized and filtered (missing metadata
-    components are dropped silently).
-    """
-    metadata = (
-        fetch_doc_metadata(account.server, account.api_key, doc.id)
-        if _needs_api_metadata(doc, subdirs)
-        else DocMetadata()
-    )
+    Uses `hint` first (populated from discovery when available). Falls back
+    to a per-doc metadata fetch only when required fields (name, or team /
+    workspace when present in subdirs) are missing from both the config
+    override and the hint.
 
-    # Name priority: config override > API > doc_id (with warning)
+    Returns (doc_name, subdir_parts) with already sanitized parts (missing
+    metadata components are dropped silently).
+    """
+    need_name = doc.name is None and not hint.name
+    need_team = "team" in subdirs and not hint.team_name
+    need_workspace = "workspace" in subdirs and not hint.workspace_name
+
+    if need_name or need_team or need_workspace:
+        fetched = fetch_doc_metadata(account.server, account.api_key, doc.id)
+        name_src = hint.name or fetched.name
+        team_src = hint.team_name or fetched.team_name
+        ws_src = hint.workspace_name or fetched.workspace_name
+    else:
+        name_src = hint.name
+        team_src = hint.team_name
+        ws_src = hint.workspace_name
+
     if doc.name:
         name = doc.name
-    elif metadata.name:
-        name = metadata.name
+    elif name_src:
+        name = name_src
     else:
         logger.warning(
             "No name available for doc %s (API metadata unavailable), using id as name",
@@ -130,10 +143,10 @@ def _resolve_doc_context(
     for component in subdirs:
         if component == "account":
             parts.append(_sanitize(account_name))
-        elif component == "team" and metadata.team_name:
-            parts.append(_sanitize(metadata.team_name))
-        elif component == "workspace" and metadata.workspace_name:
-            parts.append(_sanitize(metadata.workspace_name))
+        elif component == "team" and team_src:
+            parts.append(_sanitize(team_src))
+        elif component == "workspace" and ws_src:
+            parts.append(_sanitize(ws_src))
     return name, parts
 
 
@@ -172,10 +185,78 @@ def _resolve_output_path(
     return base / filename
 
 
+def _describe_scope(scope: list[DiscoverEntry] | None) -> str:
+    """Human-readable description of a discovery scope for logs."""
+    if scope is None:
+        return "all accessible teams"
+    parts = []
+    for entry in scope:
+        if entry.workspaces is None:
+            parts.append(f"team '{entry.team}' (all workspaces)")
+        else:
+            parts.append(f"team '{entry.team}' workspaces {entry.workspaces}")
+    return "; ".join(parts)
+
+
+def _resolve_account_docs(
+    account_name: str,
+    account: AccountConfig,
+    *,
+    cli_discover: bool,
+) -> list[tuple[DocRef, DocMetadata]]:
+    """Return the effective docs list for an account, each paired with a
+    metadata hint (empty for explicit docs, populated for discovered).
+
+    Applies the priority: CLI --discover > config discover > explicit docs.
+    Raises DiscoveryError if the discovery API call fails.
+    """
+    if cli_discover:
+        use_discover = True
+        scope: list[DiscoverEntry] | None = None
+    elif account.discover is True:
+        use_discover = True
+        scope = None
+    elif isinstance(account.discover, list):
+        use_discover = True
+        scope = account.discover
+    else:
+        use_discover = False
+        scope = None
+
+    if not use_discover:
+        return [(doc, DocMetadata()) for doc in account.docs]
+
+    if account.docs:
+        logger.warning(
+            "Account '%s': discover is enabled, ignoring %d explicit doc(s)",
+            account_name,
+            len(account.docs),
+        )
+
+    logger.info(
+        "[%s] Discovering docs from %s...",
+        account_name,
+        _describe_scope(scope),
+    )
+    discovered = fetch_account_docs(account.server, account.api_key, scope)
+    if not discovered:
+        if scope is not None:
+            logger.warning(
+                "[%s] No docs found in scope: %s",
+                account_name,
+                _describe_scope(scope),
+            )
+        else:
+            logger.warning("[%s] No docs found for this account", account_name)
+    else:
+        logger.info("[%s] Discovered %d doc(s)", account_name, len(discovered))
+    return discovered
+
+
 def _backup_account(
     account_name: str,
     account: AccountConfig,
-    docs: list[DocRef],
+    docs: list[tuple[DocRef, DocMetadata]],
     *,
     output_arg: str | None,
     backup_dir: Path | None,
@@ -187,9 +268,9 @@ def _backup_account(
     """Download all given docs for one account. Returns (succeeded, failed)."""
     succeeded = 0
     failed = 0
-    for doc in docs:
+    for doc, hint in docs:
         doc_name, subdir_parts = _resolve_doc_context(
-            doc, account_name, account, subdirs
+            doc, account_name, account, subdirs, hint
         )
         output_path = _resolve_output_path(
             doc_name,
@@ -246,7 +327,10 @@ def main() -> int:
     backup_dir = get_backup_dir(config)
 
     try:
-        account_plan: list[tuple[str, AccountConfig, list[DocRef]]] = []
+        account_plan: list[
+            tuple[str, AccountConfig, list[tuple[DocRef, DocMetadata]]]
+        ] = []
+        discovery_failures: list[str] = []
         if args.all_accounts:
             names = list_account_names(config)
             if not names:
@@ -254,28 +338,51 @@ def main() -> int:
                 return 2
             for name in names:
                 acc = get_account_config(config, name)
-                if not acc.docs:
-                    logger.warning("Account '%s' has no docs listed, skipping", name)
+                try:
+                    docs = _resolve_account_docs(name, acc, cli_discover=args.discover)
+                except DiscoveryError as exc:
+                    logger.error(
+                        "[%s] Discovery failed: %s (skipping account)", name, exc
+                    )
+                    discovery_failures.append(name)
                     continue
-                account_plan.append((name, acc, acc.docs))
+                if not docs:
+                    logger.warning(
+                        "Account '%s' has no docs to back up, skipping", name
+                    )
+                    continue
+                account_plan.append((name, acc, docs))
         else:
             acc = get_account_config(config, args.account)
             if args.doc:
-                docs = [DocRef(id=args.doc, name=None)]
-            elif acc.docs:
-                docs = acc.docs
+                docs = [(DocRef(id=args.doc, name=None), DocMetadata())]
             else:
-                logger.error(
-                    "No documents to download. Use --doc or add docs to account '%s'.",
-                    args.account,
-                )
-                return 2
+                try:
+                    docs = _resolve_account_docs(
+                        args.account, acc, cli_discover=args.discover
+                    )
+                except DiscoveryError as exc:
+                    logger.error("[%s] Discovery failed: %s", args.account, exc)
+                    return 2
+                if not docs:
+                    logger.error(
+                        "No documents to download for account '%s'. "
+                        "Use --doc, add explicit docs, or enable discover.",
+                        args.account,
+                    )
+                    return 2
             account_plan.append((args.account, acc, docs))
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
 
     if not account_plan:
+        if discovery_failures:
+            logger.error(
+                "Discovery failed for all accounts: %s",
+                ", ".join(discovery_failures),
+            )
+            return 2
         logger.error("Nothing to do (no accounts with docs)")
         return 2
 
@@ -300,10 +407,19 @@ def main() -> int:
         total_succeeded += s
         total_failed += f
 
-    if total_docs > 1:
-        logger.info("Done: %d succeeded, %d failed", total_succeeded, total_failed)
+    if total_docs > 1 or discovery_failures:
+        logger.info(
+            "Done: %d succeeded, %d failed%s",
+            total_succeeded,
+            total_failed,
+            (
+                f", {len(discovery_failures)} account(s) skipped on discovery"
+                if discovery_failures
+                else ""
+            ),
+        )
 
-    if total_failed == 0:
+    if total_failed == 0 and not discovery_failures:
         return 0
     if total_succeeded > 0:
         return 1

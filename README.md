@@ -10,7 +10,8 @@ Written in pure Python standard library: **zero runtime dependencies**.
 
 - Downloads the original SQLite `.grist` file (full edit history by default)
 - Multiple accounts in a single config file (e.g. work + personal)
-- Multiple documents per account, backed up in one command
+- Explicit doc list **or** auto-discovery via the API (optionally scoped by
+  workspace name)
 - Auto-discovers document name, workspace and team via the Grist API
 - Configurable subdirectory layout by `account` / `team` / `workspace`
 - `xz` (LZMA) compression by default — `.grist` files compress extremely well
@@ -112,6 +113,70 @@ Controls how backups are organized under `backup_dir`:
 `team` and `workspace` come from the Grist API; `account` is the name you
 defined in the config (`[accounts.<name>]`).
 
+### Auto-discovery of documents
+
+Instead of listing each doc in the config, you can let the tool fetch the
+list from the Grist API. The selection is **hierarchical**: everything, or
+one or more teams (in full), or specific workspaces within a team.
+
+```toml
+# Everything
+[accounts.everything]
+api_key  = "..."
+server   = "https://docs.getgrist.com"
+discover = true
+
+# Scoped — array of entries, each qualifies a team
+[accounts.scoped]
+api_key  = "..."
+server   = "https://mycompany.getgrist.com"
+discover = [
+  { team = "MyCompany" },                                        # whole team
+  { team = "PartnerOrg", workspaces = ["Finance", "Product"] },  # scoped
+]
+
+# Or equivalent array-of-tables (better for many entries):
+[accounts.scoped2]
+api_key = "..."
+server  = "https://mycompany.getgrist.com"
+
+[[accounts.scoped2.discover]]
+team = "MyCompany"
+
+[[accounts.scoped2.discover]]
+team = "PartnerOrg"
+workspaces = ["Finance", "Product"]
+```
+
+If the same team is listed twice, once as "whole team" and once with
+workspaces, the whole-team entry wins and the scoped ones are dropped
+(logged at info level).
+
+CLI flag `--discover` forces discovery at runtime (scope = everything),
+taking precedence over any `discover` / `docs` setting:
+
+```bash
+grist-backup -a perso --discover
+grist-backup --all --discover       # back up everything for every account
+```
+
+Precedence per account:
+
+| config `discover` | config `docs` | CLI `--discover` | Used |
+|-------------------|---------------|------------------|------|
+| absent / `false` | non-empty | — | explicit docs |
+| absent / `false` | empty | absent | **error** (exit 2) |
+| `true` / list | — | — | discovery (with warning if docs also present) |
+| — | — | present | discovery (scope = everything) |
+
+Discovery enumerates teams via `GET /api/orgs`, then workspaces+docs via
+`GET /api/orgs/{orgId}/workspaces`. Because those responses already contain
+team and workspace names, per-doc metadata fetches are skipped during the
+download phase.
+
+If the discovery API call fails (network, auth…), the account is treated
+as failed: exit code 2 with `-a`, or skipped with a warning under `--all`.
+
 ### Getting an API key
 
 In Grist: click your profile avatar (top right) → **Profile Settings** →
@@ -123,7 +188,7 @@ API keys inherit the user's permissions.
 
 ```text
 grist-backup (-a ACCOUNT | --all) [-d DOC_ID] [-o OUTPUT] [-c CONFIG]
-             [--no-history] [--no-compress]
+             [--no-history] [--no-compress] [--discover]
 ```
 
 Exactly one of `-a` or `--all` is required.
@@ -137,6 +202,7 @@ Exactly one of `-a` or `--all` is required.
 | `-c, --config` | Config file path (overrides default search) |
 | `--no-history` | Exclude edit history from the backup |
 | `--no-compress` | Disable xz/lzma compression |
+| `--discover` | Fetch the doc list from the API (overrides config) |
 | `-V, --version` | Show version and exit |
 
 **Default filename:** `{doc_name}_{YYYY-MM-DD}_{HHMMSS}.grist.xz`

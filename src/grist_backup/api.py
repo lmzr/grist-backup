@@ -13,6 +13,8 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
+from grist_backup.config import DiscoverEntry, DocRef
+
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 8192
@@ -38,6 +40,10 @@ class DownloadError(Exception):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
         self.status = status
+
+
+class DiscoveryError(Exception):
+    """Raised when listing documents via the API fails."""
 
 
 def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
@@ -78,6 +84,105 @@ def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
         workspace_name=workspace.get("name"),
         team_name=org.get("name"),
     )
+
+
+def _get_json(server: str, api_key: str, path: str) -> object:
+    """Internal helper for GET requests returning JSON. Raises DiscoveryError."""
+    url = f"{server}{path}"
+    request = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {api_key}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=METADATA_TIMEOUT) as response:
+            if response.status != 200:
+                msg = f"HTTP {response.status} from {url}"
+                raise DiscoveryError(msg)
+            payload = response.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read(512).decode("utf-8", errors="replace")
+        msg = f"HTTP {exc.code} from {url}: {body}"
+        raise DiscoveryError(msg) from exc
+    except urllib.error.URLError as exc:
+        msg = f"Connection error for {url}: {exc.reason}"
+        raise DiscoveryError(msg) from exc
+
+    try:
+        return json.loads(payload)
+    except json.JSONDecodeError as exc:
+        msg = f"Invalid JSON from {url}: {exc}"
+        raise DiscoveryError(msg) from exc
+
+
+def fetch_account_docs(
+    server: str,
+    api_key: str,
+    scope: list[DiscoverEntry] | None = None,
+) -> list[tuple[DocRef, DocMetadata]]:
+    """List all documents accessible to the API key, with metadata hints.
+
+    Enumerates orgs (teams) via GET /api/orgs, then their workspaces via
+    GET /api/orgs/{orgId}/workspaces. When `scope` is None, returns every
+    accessible doc. When `scope` is provided, each entry restricts results
+    to the given team (and optionally to specific workspaces within it).
+
+    Returns a list of (DocRef, DocMetadata) pairs; metadata is pre-populated
+    with team_name, workspace_name, and name from the API — allowing callers
+    to skip per-doc metadata fetches. Raises DiscoveryError on failure.
+    """
+    orgs_raw = _get_json(server, api_key, "/api/orgs")
+    if not isinstance(orgs_raw, list):
+        msg = "Unexpected response shape from /api/orgs: not a list"
+        raise DiscoveryError(msg)
+
+    # Map team name (case-sensitive) to list of workspace filters (or None
+    # meaning whole team). If scope is None, every team included.
+    if scope is None:
+        team_filter: dict[str, list[str] | None] | None = None
+    else:
+        team_filter = {entry.team: entry.workspaces for entry in scope}
+
+    results: list[tuple[DocRef, DocMetadata]] = []
+    for org in orgs_raw:
+        org_id = org.get("id")
+        org_name = org.get("name")
+        if org_id is None:
+            continue
+        if team_filter is not None and org_name not in team_filter:
+            continue
+
+        ws_filter: list[str] | None = (
+            team_filter[org_name] if team_filter is not None else None
+        )
+        ws_filter_set = set(ws_filter) if ws_filter is not None else None
+
+        ws_raw = _get_json(server, api_key, f"/api/orgs/{org_id}/workspaces")
+        if not isinstance(ws_raw, list):
+            msg = (
+                f"Unexpected response shape from /api/orgs/{org_id}/workspaces:"
+                " not a list"
+            )
+            raise DiscoveryError(msg)
+
+        for ws in ws_raw:
+            ws_name = ws.get("name")
+            if ws_filter_set is not None and ws_name not in ws_filter_set:
+                continue
+            for doc in ws.get("docs", []):
+                doc_id = doc.get("id")
+                if not doc_id:
+                    continue
+                doc_name = doc.get("name")
+                results.append(
+                    (
+                        DocRef(id=doc_id, name=None),
+                        DocMetadata(
+                            name=doc_name,
+                            workspace_name=ws_name,
+                            team_name=org_name,
+                        ),
+                    )
+                )
+    return results
 
 
 def download_document(
