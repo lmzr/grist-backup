@@ -2,12 +2,18 @@
 
 import argparse
 import logging
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from grist_backup import __version__
-from grist_backup.api import DownloadError, download_document
+from grist_backup.api import (
+    DocMetadata,
+    DownloadError,
+    download_document,
+    fetch_doc_metadata,
+)
 from grist_backup.config import (
     AccountConfig,
     ConfigError,
@@ -15,11 +21,20 @@ from grist_backup.config import (
     find_config,
     get_account_config,
     get_backup_dir,
+    get_subdirs,
     list_account_names,
     load_config,
 )
 
 logger = logging.getLogger("grist_backup")
+
+_UNSAFE_CHARS = re.compile(r"[\x00-\x1f/\\:*?\"<>|]+")
+
+
+def _sanitize(name: str) -> str:
+    """Replace filesystem-unsafe characters with underscore."""
+    cleaned = _UNSAFE_CHARS.sub("_", name).strip().strip(".")
+    return cleaned or "_"
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -68,45 +83,92 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _default_filename(doc: DocRef, *, compress: bool) -> str:
+def _default_filename(doc_name: str, *, compress: bool) -> str:
     now = datetime.now(UTC).strftime("%Y-%m-%d_%H%M%S")
     suffix = ".grist.xz" if compress else ".grist"
-    return f"{doc.name}_{now}{suffix}"
+    return f"{_sanitize(doc_name)}_{now}{suffix}"
+
+
+def _needs_api_metadata(doc: DocRef, subdirs: list[str]) -> bool:
+    """True if we need to call the metadata endpoint for this doc."""
+    if doc.name is None:
+        return True
+    return any(s in ("team", "workspace") for s in subdirs)
+
+
+def _resolve_doc_context(
+    doc: DocRef,
+    account_name: str,
+    account: AccountConfig,
+    subdirs: list[str],
+) -> tuple[str, list[str]]:
+    """Resolve the final doc name and subdir path components.
+
+    Fetches API metadata only when needed. Returns (doc_name, subdir_parts)
+    where subdir_parts is already sanitized and filtered (missing metadata
+    components are dropped silently).
+    """
+    metadata = (
+        fetch_doc_metadata(account.server, account.api_key, doc.id)
+        if _needs_api_metadata(doc, subdirs)
+        else DocMetadata()
+    )
+
+    # Name priority: config override > API > doc_id (with warning)
+    if doc.name:
+        name = doc.name
+    elif metadata.name:
+        name = metadata.name
+    else:
+        logger.warning(
+            "No name available for doc %s (API metadata unavailable), using id as name",
+            doc.id,
+        )
+        name = doc.id
+
+    parts: list[str] = []
+    for component in subdirs:
+        if component == "account":
+            parts.append(_sanitize(account_name))
+        elif component == "team" and metadata.team_name:
+            parts.append(_sanitize(metadata.team_name))
+        elif component == "workspace" and metadata.workspace_name:
+            parts.append(_sanitize(metadata.workspace_name))
+    return name, parts
 
 
 def _resolve_output_path(
-    doc: DocRef,
+    doc_name: str,
+    subdir_parts: list[str],
     output_arg: str | None,
     backup_dir: Path | None,
     *,
     compress: bool,
-    account_subdir: str | None = None,
-    force_directory: bool = False,
+    force_directory: bool,
 ) -> Path:
-    """Determine the output file path for a single document.
+    """Build the final output path for a single document.
 
-    `account_subdir` is appended to whichever base directory is chosen
-    (used when iterating multiple accounts, to avoid filename collisions).
-    `force_directory` treats `output_arg` as a directory even for single docs.
+    `output_arg` is treated as a directory when `force_directory` is True
+    (multi-doc run) or when the path exists and is a directory. Otherwise
+    it's used as-is (single-doc explicit filename).
     """
-    filename = _default_filename(doc, compress=compress)
+    filename = _default_filename(doc_name, compress=compress)
 
     if output_arg is not None:
         out = Path(output_arg)
         if out.is_dir() or force_directory:
-            base = out / account_subdir if account_subdir else out
+            base = out
+            for part in subdir_parts:
+                base = base / part
             base.mkdir(parents=True, exist_ok=True)
             return base / filename
+        # Single-doc explicit filename — ignore subdirs to honor user's choice
         return out
 
-    if backup_dir is not None:
-        base = backup_dir / account_subdir if account_subdir else backup_dir
-        base.mkdir(parents=True, exist_ok=True)
-        return base / filename
-
-    base = Path.cwd() / account_subdir if account_subdir else Path.cwd()
-    if account_subdir:
-        base.mkdir(parents=True, exist_ok=True)
+    base = backup_dir if backup_dir is not None else Path.cwd()
+    for part in subdir_parts:
+        base = base / part
+    base.mkdir(parents=True, exist_ok=True)
     return base / filename
 
 
@@ -117,24 +179,27 @@ def _backup_account(
     *,
     output_arg: str | None,
     backup_dir: Path | None,
+    subdirs: list[str],
     compress: bool,
     no_history: bool,
-    account_subdir: str | None,
     force_directory: bool,
 ) -> tuple[int, int]:
     """Download all given docs for one account. Returns (succeeded, failed)."""
     succeeded = 0
     failed = 0
     for doc in docs:
+        doc_name, subdir_parts = _resolve_doc_context(
+            doc, account_name, account, subdirs
+        )
         output_path = _resolve_output_path(
-            doc,
+            doc_name,
+            subdir_parts,
             output_arg,
             backup_dir,
             compress=compress,
-            account_subdir=account_subdir,
             force_directory=force_directory,
         )
-        logger.info("[%s] Downloading '%s' (id: %s)...", account_name, doc.name, doc.id)
+        logger.info("[%s] Downloading '%s' (id: %s)...", account_name, doc_name, doc.id)
         try:
             download_document(
                 server=account.server,
@@ -147,7 +212,7 @@ def _backup_account(
             succeeded += 1
         except DownloadError as exc:
             logger.error(
-                "[%s] Failed to download '%s': %s", account_name, doc.name, exc
+                "[%s] Failed to download '%s': %s", account_name, doc_name, exc
             )
             failed += 1
     return succeeded, failed
@@ -169,18 +234,17 @@ def main() -> int:
 
     compress = not args.no_compress
 
-    # Load config
     try:
         config_path = find_config(args.config)
         logger.info("Using config: %s", config_path)
         config = load_config(config_path)
+        subdirs = get_subdirs(config)
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
 
     backup_dir = get_backup_dir(config)
 
-    # Determine which accounts and docs to process
     try:
         account_plan: list[tuple[str, AccountConfig, list[DocRef]]] = []
         if args.all_accounts:
@@ -197,7 +261,7 @@ def main() -> int:
         else:
             acc = get_account_config(config, args.account)
             if args.doc:
-                docs = [DocRef(id=args.doc, name=args.doc)]
+                docs = [DocRef(id=args.doc, name=None)]
             elif acc.docs:
                 docs = acc.docs
             else:
@@ -215,9 +279,6 @@ def main() -> int:
         logger.error("Nothing to do (no accounts with docs)")
         return 2
 
-    # When iterating multiple accounts, nest by account subdirectory
-    use_subdirs = args.all_accounts and len(account_plan) > 1
-    # When we have more than one doc total, force --output to be a directory
     total_docs = sum(len(docs) for _, _, docs in account_plan)
     force_directory = total_docs > 1
 
@@ -231,9 +292,9 @@ def main() -> int:
             docs=docs,
             output_arg=args.output,
             backup_dir=backup_dir,
+            subdirs=subdirs,
             compress=compress,
             no_history=args.no_history,
-            account_subdir=name if use_subdirs else None,
             force_directory=force_directory,
         )
         total_succeeded += s

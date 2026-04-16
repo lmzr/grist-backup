@@ -1,6 +1,7 @@
-"""Grist API client for downloading documents."""
+"""Grist API client for downloading documents and fetching metadata."""
 
 import contextlib
+import json
 import logging
 import lzma
 import os
@@ -9,12 +10,26 @@ import tempfile
 import urllib.error
 import urllib.request
 from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 CHUNK_SIZE = 8192
 TIMEOUT = 60
+METADATA_TIMEOUT = 15
+
+
+@dataclass
+class DocMetadata:
+    """Metadata about a Grist document fetched from the API.
+
+    Any field may be None if the metadata could not be retrieved.
+    """
+
+    name: str | None = None
+    workspace_name: str | None = None
+    team_name: str | None = None
 
 
 class DownloadError(Exception):
@@ -23,6 +38,46 @@ class DownloadError(Exception):
     def __init__(self, message: str, status: int | None = None):
         super().__init__(message)
         self.status = status
+
+
+def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
+    """Fetch document metadata via GET /api/docs/{docId}.
+
+    Returns a DocMetadata with all-None fields on any failure.
+    Never raises — logs a warning on error.
+    """
+    url = f"{server}/api/docs/{doc_id}"
+    request = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {api_key}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=METADATA_TIMEOUT) as response:
+            if response.status != 200:
+                logger.warning(
+                    "Metadata fetch for %s returned HTTP %d", doc_id, response.status
+                )
+                return DocMetadata()
+            payload = response.read()
+    except urllib.error.HTTPError as exc:
+        logger.warning("Metadata fetch for %s failed: HTTP %d", doc_id, exc.code)
+        return DocMetadata()
+    except urllib.error.URLError as exc:
+        logger.warning("Metadata fetch for %s failed: %s", doc_id, exc.reason)
+        return DocMetadata()
+
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError as exc:
+        logger.warning("Metadata for %s: invalid JSON (%s)", doc_id, exc)
+        return DocMetadata()
+
+    workspace = data.get("workspace") or {}
+    org = workspace.get("org") or {}
+    return DocMetadata(
+        name=data.get("name"),
+        workspace_name=workspace.get("name"),
+        team_name=org.get("name"),
+    )
 
 
 def download_document(

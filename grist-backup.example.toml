@@ -1,0 +1,49 @@
+# Example config file for grist-backup.
+# Copy to one of:
+#   - ./grist-backup.toml              (project-local)
+#   - ~/.config/grist-backup/config.toml
+#   - ~/.grist-backup.toml
+# Or pass explicitly with: grist-backup --config /path/to/config.toml
+#
+# Recommended permissions: chmod 600 grist-backup.toml
+
+# Default output directory when --output is not provided.
+# Supports ~ expansion.
+backup_dir = "~/grist_backups"
+
+# Subdirectory hierarchy under backup_dir. Valid values: "account", "team",
+# "workspace". Order = directory depth. Empty list = flat layout.
+#   []                              → backup_dir/{doc}_{ts}.grist.xz
+#   ["team"]  (default)             → backup_dir/{team}/{doc}_{ts}.grist.xz
+#   ["account"]                     → backup_dir/{account}/...
+#   ["account", "team"]             → backup_dir/{account}/{team}/...
+#   ["team", "workspace"]           → backup_dir/{team}/{workspace}/...
+# "team" and "workspace" require an API call to resolve — if unavailable,
+# that level is silently dropped for the affected doc.
+subdirs = ["team"]
+
+# Named account entries. Use the name with the -a/--account CLI flag,
+# or back them all up at once with --all.
+# Example: grist-backup -a perso
+
+[accounts.perso]
+api_key = "REPLACE_WITH_YOUR_API_KEY"
+server  = "https://docs.getgrist.com"
+
+# `name` is optional — when omitted, it is fetched from the Grist API.
+# Provide it explicitly to override the API name (e.g. for a cleaner filename).
+[[accounts.perso.docs]]
+id = "abc123DEF456"
+
+[[accounts.perso.docs]]
+id   = "xyz789UVW012"
+name = "budget_override"
+
+# You can define multiple accounts (different users, different servers).
+
+# [accounts.work]
+# api_key = "ANOTHER_API_KEY"
+# server  = "https://grist.mycompany.com"
+#
+# [[accounts.work.docs]]
+# id = "mno345PQR678"

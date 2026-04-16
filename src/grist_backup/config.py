@@ -10,9 +10,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 CONFIG_FILENAMES = [
-    Path("grist_backup.toml"),
-    Path.home() / ".config" / "grist_backup" / "config.toml",
-    Path.home() / ".grist_backup.toml",
+    Path("grist-backup.toml"),
+    Path.home() / ".config" / "grist-backup" / "config.toml",
+    Path.home() / ".grist-backup.toml",
 ]
 
 
@@ -20,12 +20,20 @@ class ConfigError(Exception):
     """Raised when the config file is missing, malformed, or incomplete."""
 
 
+VALID_SUBDIRS = ("account", "team", "workspace")
+DEFAULT_SUBDIRS = ("team",)
+
+
 @dataclass
 class DocRef:
-    """Reference to a single Grist document."""
+    """Reference to a single Grist document.
+
+    `name` is an optional user override — when None, the document name is
+    fetched from the Grist API (or falls back to the id).
+    """
 
     id: str
-    name: str
+    name: str | None = None
 
 
 @dataclass
@@ -113,7 +121,10 @@ def get_account_config(config: dict, account_name: str) -> AccountConfig:
         if not doc_id or not isinstance(doc_id, str):
             msg = f"Account '{account_name}' docs[{i}] missing required 'id' field"
             raise ConfigError(msg)
-        doc_name = doc.get("name", doc_id)
+        doc_name = doc.get("name")
+        if doc_name is not None and not isinstance(doc_name, str):
+            msg = f"Account '{account_name}' docs[{i}] 'name' must be a string"
+            raise ConfigError(msg)
         docs.append(DocRef(id=doc_id, name=doc_name))
 
     return AccountConfig(api_key=api_key, server=server, docs=docs)
@@ -133,3 +144,22 @@ def get_backup_dir(config: dict) -> Path | None:
     if backup_dir is not None:
         return Path(os.path.expanduser(backup_dir))
     return None
+
+
+def get_subdirs(config: dict) -> list[str]:
+    """Return the configured subdir hierarchy.
+
+    Valid values: "account", "team", "workspace". Default: ["team"].
+    An empty list means flat layout (no subdirectory).
+    """
+    raw = config.get("subdirs")
+    if raw is None:
+        return list(DEFAULT_SUBDIRS)
+    if not isinstance(raw, list):
+        msg = f"'subdirs' must be a list, got {type(raw).__name__}"
+        raise ConfigError(msg)
+    for item in raw:
+        if item not in VALID_SUBDIRS:
+            msg = f"Invalid subdirs value '{item}'. Allowed: {', '.join(VALID_SUBDIRS)}"
+            raise ConfigError(msg)
+    return list(raw)

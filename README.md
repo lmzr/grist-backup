@@ -11,6 +11,8 @@ Written in pure Python standard library: **zero runtime dependencies**.
 - Downloads the original SQLite `.grist` file (full edit history by default)
 - Multiple accounts in a single config file (e.g. work + personal)
 - Multiple documents per account, backed up in one command
+- Auto-discovers document name, workspace and team via the Grist API
+- Configurable subdirectory layout by `account` / `team` / `workspace`
 - `xz` (LZMA) compression by default — `.grist` files compress extremely well
 - Streaming download + on-the-fly compression (no double disk write)
 - Atomic writes via temp file + rename
@@ -44,43 +46,71 @@ grist-backup --help
 
 Create a TOML config file in one of (searched in order):
 
-1. `./grist_backup.toml` (current directory)
-2. `~/.config/grist_backup/config.toml`
-3. `~/.grist_backup.toml`
+1. `./grist-backup.toml` (current directory)
+2. `~/.config/grist-backup/config.toml`
+3. `~/.grist-backup.toml`
 
 Or override with `--config /path/to/file.toml`.
 
-**Example** (see `grist_backup.example.toml`):
+**Example** (see `grist-backup.example.toml`):
 
 ```toml
 backup_dir = "~/grist_backups"
+subdirs = ["team"]     # optional — default: ["team"]
 
 [accounts.perso]
 api_key = "your-api-key-here"
 server  = "https://docs.getgrist.com"
 
+# Only `id` is required. Name is auto-fetched from the Grist API.
 [[accounts.perso.docs]]
-id   = "abc123DEF456"
-name = "personal_notes"
+id = "abc123DEF456"
 
+# Override the fetched name explicitly:
 [[accounts.perso.docs]]
 id   = "xyz789UVW012"
-name = "budget"
+name = "budget_override"
 
 [accounts.work]
 api_key = "another-api-key"
 server  = "https://grist.mycompany.com"
 
 [[accounts.work.docs]]
-id   = "mno345PQR678"
-name = "team_roster"
+id = "mno345PQR678"
 ```
 
 Lock the file down — it contains API keys:
 
 ```bash
-chmod 600 grist_backup.toml
+chmod 600 grist-backup.toml
 ```
+
+### Metadata auto-discovery
+
+For each document, grist-backup calls `GET /api/docs/{docId}` to retrieve its
+name, workspace and team — unless the name is already set in the config
+**and** `subdirs` doesn't reference `team` or `workspace` (no API call needed
+in that case).
+
+If the metadata call fails (no network, bad key, deleted doc…), the tool
+falls back silently: doc name defaults to the doc id, and any missing
+`team` / `workspace` subdirectory level is dropped.
+
+### Subdirectory layout (`subdirs`)
+
+Controls how backups are organized under `backup_dir`:
+
+| Value | Result |
+|-------|--------|
+| `[]` | Flat — all files directly in `backup_dir` |
+| `["team"]` *(default)* | One subdir per team |
+| `["account"]` | One subdir per account config name |
+| `["account", "team"]` | Nested: account → team |
+| `["team", "workspace"]` | Nested: team → workspace |
+| `["account", "team", "workspace"]` | Full nesting |
+
+`team` and `workspace` come from the Grist API; `account` is the name you
+defined in the config (`[accounts.<name>]`).
 
 ### Getting an API key
 
@@ -112,13 +142,23 @@ Exactly one of `-a` or `--all` is required.
 **Default filename:** `{doc_name}_{YYYY-MM-DD}_{HHMMSS}.grist.xz`
 (without compression: `.grist`).
 
-When `--all` targets more than one account, files are organized in per-account
-subdirectories to avoid collisions:
+Example tree with default `subdirs = ["team"]` and `--all` across two
+accounts on different teams:
 ```
 ~/grist_backups/
-├── perso/personal_notes_2026-04-16_081948.grist.xz
-└── work/
-    ├── team_roster_2026-04-16_081948.grist.xz
+├── MyCompany/
+│   ├── budget_2026-04-16_081948.grist.xz
+│   └── roadmap_2026-04-16_081948.grist.xz
+└── Personal/
+    └── notes_2026-04-16_081948.grist.xz
+```
+
+With `subdirs = ["account", "team"]`:
+```
+~/grist_backups/
+├── perso/Personal/notes_2026-04-16_081948.grist.xz
+└── work/MyCompany/
+    ├── budget_2026-04-16_081948.grist.xz
     └── roadmap_2026-04-16_081948.grist.xz
 ```
 

@@ -1,6 +1,6 @@
 # Real config files — contain API keys
-grist_backup.toml
-.grist_backup.toml
+grist-backup.toml
+.grist-backup.toml
 config.toml
 
 # Claude Code working directory
