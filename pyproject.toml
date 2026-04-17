@@ -1,9 +1,14 @@
 [project]
 name = "grist-backup"
-version = "0.1.0"
+version = "1.0.0"
 description = "CLI tool for backing up Grist documents as SQLite files"
 requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+authors = [{ name = "lmzr", url = "https://github.com/lmzr" }]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/lmzr/grist-backup"
 
 [project.scripts]
 grist-backup = "grist_backup.cli:main"
