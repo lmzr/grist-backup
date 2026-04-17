@@ -86,6 +86,29 @@ Lock the file down — it contains API keys:
 chmod 600 grist-backup.toml
 ```
 
+### Self-hosted Grist instances
+
+The tool works with self-hosted Grist (grist-core). All API endpoints used
+are part of the core project. A few things to keep in mind:
+
+**`server` must point to the root URL** — not to an org-specific path:
+
+```toml
+# Correct:
+server = "https://grist.example.com"
+
+# Wrong (will break /api/orgs discovery):
+server = "https://grist.example.com/o/myorg"
+```
+
+On self-hosted multi-org instances (`GRIST_SINGLE_ORG` unset), Grist uses
+URL path prefixes (`/o/orgname/`) to distinguish teams. The `/api/orgs`
+endpoint lives at the root level and won't respond correctly if the server
+URL already includes an org path.
+
+On single-org instances (`GRIST_SINGLE_ORG=myorg`), the root URL is the
+only option — no special handling needed.
+
 ### Metadata auto-discovery
 
 For each document, grist-backup calls `GET /api/docs/{docId}` to retrieve its
