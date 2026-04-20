@@ -25,22 +25,16 @@ Written in pure Python standard library: **zero runtime dependencies**.
 Requires Python 3.11+.
 
 ```bash
-git clone <this-repo> grist-backup
+pip install grist-backup
+```
+
+### From source (development)
+
+```bash
+git clone https://github.com/lmzr/grist-backup.git
 cd grist-backup
 uv sync
-```
-
-Then invoke via:
-
-```bash
 uv run grist-backup --help
-```
-
-Or install as a tool for the whole user:
-
-```bash
-uv tool install .
-grist-backup --help
 ```
 
 ## Configuration
@@ -53,7 +47,13 @@ Create a TOML config file in one of (searched in order):
 
 Or override with `--config /path/to/file.toml`.
 
-**Example** (see `grist-backup.example.toml`):
+Generate an example config file with:
+
+```bash
+grist-backup --example-config > ~/.config/grist-backup/config.toml
+```
+
+**Example:**
 
 ```toml
 backup_dir = "~/grist_backups"
@@ -220,16 +220,24 @@ Exactly one of `-a` or `--all` is required.
 |------|-------------|
 | `-a, --account` | Account name in config |
 | `--all` | Back up every document of every account in config |
-| `-d, --doc` | Single document ID (requires `-a`, overrides config `docs` list) |
+| `-d, --doc` | Document ID or config doc name (requires `-a`, overrides config `docs` list) |
 | `-o, --output` | Output file or directory (overrides `backup_dir`) |
 | `-c, --config` | Config file path (overrides default search) |
 | `--no-history` | Exclude edit history from the backup |
 | `--no-compress` | Disable xz/lzma compression |
 | `--discover` | Fetch the doc list from the API (overrides config) |
+| `--example-config` | Print an example config file to stdout and exit |
 | `-V, --version` | Show version and exit |
 
 **Default filename:** `{doc_name}_{YYYY-MM-DD}_{HHMMSS}.grist.xz`
 (without compression: `.grist`).
+
+The timestamp format can be customized in the config file with `timestamp_format`
+([strftime syntax](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes)):
+
+```toml
+timestamp_format = "%Y%m%d"   # → budget_20260420.grist.xz
+```
 
 Example tree with default `subdirs = ["team"]` and `--all` across two
 accounts on different teams:
@@ -265,10 +273,16 @@ Back up every document of every account (ideal for cron):
 grist-backup --all
 ```
 
-Back up one specific document, saved to a custom directory:
+Back up one specific document by ID, saved to a custom directory:
 
 ```bash
 grist-backup -a work -d mno345PQR678 -o /mnt/nas/grist_backups/
+```
+
+Back up one document by its config name (the `name` field in `[[accounts.<acct>.docs]]`):
+
+```bash
+grist-backup -a perso -d budget_override
 ```
 
 Back up uncompressed with a custom filename:
@@ -331,4 +345,20 @@ The tool always logs to stderr — the redirection above captures both channels.
 ```bash
 uv run ruff check src/
 uv run ruff format src/
+```
+
+## Building & Publishing
+
+```bash
+# Build the package (creates dist/*.tar.gz and dist/*.whl)
+uvx --from build pyproject-build
+
+# Check that the README renders correctly for PyPI
+uvx twine check dist/*
+
+# Upload to TestPyPI
+uvx twine upload --repository testpypi dist/*
+
+# Upload to PyPI (production)
+uvx twine upload dist/*
 ```

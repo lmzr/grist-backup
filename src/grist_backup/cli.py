@@ -5,6 +5,7 @@ import logging
 import re
 import sys
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 
 from grist_backup import __version__
@@ -25,6 +26,7 @@ from grist_backup.config import (
     get_account_config,
     get_backup_dir,
     get_subdirs,
+    get_timestamp_format,
     list_account_names,
     load_config,
 )
@@ -60,10 +62,18 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="all_accounts",
         help="Back up all documents of all accounts in config",
     )
+    target.add_argument(
+        "--example-config",
+        action="store_true",
+        help="Print an example config file to stdout and exit",
+    )
     parser.add_argument(
         "-d",
         "--doc",
-        help="Single document ID to download (requires -a, overrides config docs list)",
+        help=(
+            "Document ID or config doc name to download"
+            " (requires -a, overrides config docs list)"
+        ),
     )
     parser.add_argument(
         "-o",
@@ -91,8 +101,8 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _default_filename(doc_name: str, *, compress: bool) -> str:
-    now = datetime.now(UTC).strftime("%Y-%m-%d_%H%M%S")
+def _default_filename(doc_name: str, *, compress: bool, timestamp_format: str) -> str:
+    now = datetime.now(UTC).strftime(timestamp_format)
     suffix = ".grist.xz" if compress else ".grist"
     return f"{_sanitize(doc_name)}_{now}{suffix}"
 
@@ -158,6 +168,7 @@ def _resolve_output_path(
     *,
     compress: bool,
     force_directory: bool,
+    timestamp_format: str,
 ) -> Path:
     """Build the final output path for a single document.
 
@@ -165,7 +176,9 @@ def _resolve_output_path(
     (multi-doc run) or when the path exists and is a directory. Otherwise
     it's used as-is (single-doc explicit filename).
     """
-    filename = _default_filename(doc_name, compress=compress)
+    filename = _default_filename(
+        doc_name, compress=compress, timestamp_format=timestamp_format
+    )
 
     if output_arg is not None:
         out = Path(output_arg)
@@ -264,6 +277,7 @@ def _backup_account(
     compress: bool,
     no_history: bool,
     force_directory: bool,
+    timestamp_format: str,
 ) -> tuple[int, int]:
     """Download all given docs for one account. Returns (succeeded, failed)."""
     succeeded = 0
@@ -279,6 +293,7 @@ def _backup_account(
             backup_dir,
             compress=compress,
             force_directory=force_directory,
+            timestamp_format=timestamp_format,
         )
         logger.info("[%s] Downloading '%s' (id: %s)...", account_name, doc_name, doc.id)
         try:
@@ -310,6 +325,10 @@ def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
 
+    if args.example_config:
+        print(files("grist_backup").joinpath("example_config.toml").read_text(), end="")
+        return 0
+
     if args.all_accounts and args.doc:
         parser.error("--doc cannot be used with --all")
 
@@ -320,6 +339,7 @@ def main() -> int:
         logger.info("Using config: %s", config_path)
         config = load_config(config_path)
         subdirs = get_subdirs(config)
+        timestamp_format = get_timestamp_format(config)
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
@@ -355,7 +375,11 @@ def main() -> int:
         else:
             acc = get_account_config(config, args.account)
             if args.doc:
-                docs = [(DocRef(id=args.doc, name=None), DocMetadata())]
+                match = next((d for d in acc.docs if d.name == args.doc), None)
+                if match:
+                    docs = [(match, DocMetadata())]
+                else:
+                    docs = [(DocRef(id=args.doc, name=None), DocMetadata())]
             else:
                 try:
                     docs = _resolve_account_docs(
@@ -403,6 +427,7 @@ def main() -> int:
             compress=compress,
             no_history=args.no_history,
             force_directory=force_directory,
+            timestamp_format=timestamp_format,
         )
         total_succeeded += s
         total_failed += f

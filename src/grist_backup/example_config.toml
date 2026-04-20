@@ -22,6 +22,10 @@ backup_dir = "~/grist_backups"
 # that level is silently dropped for the affected doc.
 subdirs = ["team", "workspace"]
 
+# Timestamp format in backup filenames (strftime syntax).
+# Default: "%Y-%m-%d_%H%M%S" → "2026-04-20_081948"
+# timestamp_format = "%Y%m%d_%H%M%S"
+
 # Named account entries. Use the name with the -a/--account CLI flag,
 # or back them all up at once with --all.
 # Example: grist-backup -a perso

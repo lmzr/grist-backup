@@ -22,6 +22,7 @@ class ConfigError(Exception):
 
 VALID_SUBDIRS = ("account", "team", "workspace")
 DEFAULT_SUBDIRS = ("team",)
+DEFAULT_TIMESTAMP_FORMAT = "%Y-%m-%d_%H%M%S"
 
 
 @dataclass
@@ -255,6 +256,17 @@ def get_backup_dir(config: dict) -> Path | None:
     if backup_dir is not None:
         return Path(os.path.expanduser(backup_dir))
     return None
+
+
+def get_timestamp_format(config: dict) -> str:
+    """Return the configured timestamp format. Default: '%Y-%m-%d_%H%M%S'."""
+    fmt = config.get("timestamp_format")
+    if fmt is None:
+        return DEFAULT_TIMESTAMP_FORMAT
+    if not isinstance(fmt, str):
+        msg = f"'timestamp_format' must be a string, got {type(fmt).__name__}"
+        raise ConfigError(msg)
+    return fmt
 
 
 def get_subdirs(config: dict) -> list[str]:
