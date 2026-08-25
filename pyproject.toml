@@ -1,6 +1,6 @@
 [project]
 name = "grist-backup"
-version = "1.0.0"
+dynamic = ["version"]
 description = "CLI tool for backing up Grist documents as SQLite files"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -32,6 +32,9 @@ grist-backup = "grist_backup.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/grist_backup/__init__.py"
 
 [tool.ruff]
 target-version = "py311"
