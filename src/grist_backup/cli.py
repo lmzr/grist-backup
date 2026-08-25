@@ -98,6 +98,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Auto-discover all accessible docs via the API (overrides config)",
     )
+    parser.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="Show what would be backed up, without writing anything",
+    )
     return parser
 
 
@@ -169,12 +175,16 @@ def _resolve_output_path(
     compress: bool,
     force_directory: bool,
     timestamp_format: str,
+    create_dirs: bool = True,
 ) -> Path:
     """Build the final output path for a single document.
 
     `output_arg` is treated as a directory when `force_directory` is True
     (multi-doc run) or when the path exists and is a directory. Otherwise
     it's used as-is (single-doc explicit filename).
+
+    When `create_dirs` is False, the target directories are not created;
+    the path is computed exactly as it would be otherwise (dry run).
     """
     filename = _default_filename(
         doc_name, compress=compress, timestamp_format=timestamp_format
@@ -186,7 +196,8 @@ def _resolve_output_path(
             base = out
             for part in subdir_parts:
                 base = base / part
-            base.mkdir(parents=True, exist_ok=True)
+            if create_dirs:
+                base.mkdir(parents=True, exist_ok=True)
             return base / filename
         # Single-doc explicit filename — ignore subdirs to honor user's choice
         return out
@@ -194,7 +205,8 @@ def _resolve_output_path(
     base = backup_dir if backup_dir is not None else Path.cwd()
     for part in subdir_parts:
         base = base / part
-    base.mkdir(parents=True, exist_ok=True)
+    if create_dirs:
+        base.mkdir(parents=True, exist_ok=True)
     return base / filename
 
 
@@ -209,6 +221,35 @@ def _describe_scope(scope: list[DiscoverEntry] | None) -> str:
         else:
             parts.append(f"team '{entry.team}' workspaces {entry.workspaces}")
     return "; ".join(parts)
+
+
+def _print_dry_run_header() -> None:
+    """Print the dry-run banner on stdout."""
+    print("DRY RUN - no files will be written")
+    print()
+
+
+def _print_plan_entry(
+    account_name: str, doc_name: str, doc_id: str, output_path: Path
+) -> None:
+    """Print one planned backup on stdout.
+
+    Flags an existing target: a real run would overwrite it silently.
+    """
+    overwrite = "  [overwrites existing file]" if output_path.exists() else ""
+    print(f"[{account_name}] {doc_name} ({doc_id})")
+    print(f"  -> {output_path}{overwrite}")
+    print()
+
+
+def _print_dry_run_summary(planned: int, skipped_accounts: int) -> None:
+    """Print the dry-run recap on stdout."""
+    skipped = (
+        f", {skipped_accounts} account(s) skipped on discovery"
+        if skipped_accounts
+        else ""
+    )
+    print(f"{planned} document(s) would be backed up{skipped}.")
 
 
 def _resolve_account_docs(
@@ -278,8 +319,13 @@ def _backup_account(
     no_history: bool,
     force_directory: bool,
     timestamp_format: str,
+    dry_run: bool = False,
 ) -> tuple[int, int]:
-    """Download all given docs for one account. Returns (succeeded, failed)."""
+    """Download all given docs for one account. Returns (succeeded, failed).
+
+    In dry-run mode nothing is written: each planned backup is printed on
+    stdout and counted as succeeded.
+    """
     succeeded = 0
     failed = 0
     for doc, hint in docs:
@@ -294,7 +340,12 @@ def _backup_account(
             compress=compress,
             force_directory=force_directory,
             timestamp_format=timestamp_format,
+            create_dirs=not dry_run,
         )
+        if dry_run:
+            _print_plan_entry(account_name, doc_name, doc.id, output_path)
+            succeeded += 1
+            continue
         logger.info("[%s] Downloading '%s' (id: %s)...", account_name, doc_name, doc.id)
         try:
             download_document(
@@ -413,6 +464,9 @@ def main() -> int:
     total_docs = sum(len(docs) for _, _, docs in account_plan)
     force_directory = total_docs > 1
 
+    if args.dry_run:
+        _print_dry_run_header()
+
     total_succeeded = 0
     total_failed = 0
 
@@ -428,11 +482,14 @@ def main() -> int:
             no_history=args.no_history,
             force_directory=force_directory,
             timestamp_format=timestamp_format,
+            dry_run=args.dry_run,
         )
         total_succeeded += s
         total_failed += f
 
-    if total_docs > 1 or discovery_failures:
+    if args.dry_run:
+        _print_dry_run_summary(total_succeeded, len(discovery_failures))
+    elif total_docs > 1 or discovery_failures:
         logger.info(
             "Done: %d succeeded, %d failed%s",
             total_succeeded,

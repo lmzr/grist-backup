@@ -211,7 +211,7 @@ API keys inherit the user's permissions.
 
 ```text
 grist-backup (-a ACCOUNT | --all) [-d DOC_ID] [-o OUTPUT] [-c CONFIG]
-             [--no-history] [--no-compress] [--discover]
+             [--no-history] [--no-compress] [--discover] [-n]
 ```
 
 Exactly one of `-a` or `--all` is required.
@@ -226,6 +226,7 @@ Exactly one of `-a` or `--all` is required.
 | `--no-history` | Exclude edit history from the backup |
 | `--no-compress` | Disable xz/lzma compression |
 | `--discover` | Fetch the doc list from the API (overrides config) |
+| `-n, --dry-run` | Print what would be backed up, write nothing |
 | `--example-config` | Print an example config file to stdout and exit |
 | `-V, --version` | Show version and exit |
 
@@ -297,6 +298,32 @@ Without history (smaller file, no undo):
 grist-backup -a perso --no-history
 ```
 
+Preview what would be backed up, without writing anything:
+
+```bash
+grist-backup --all --dry-run
+```
+
+```text
+DRY RUN - no files will be written
+
+[perso] Budget (abc123DEF456)
+  -> /home/user/grist-backups/Personal/Finance/Budget_2026-04-20_081948.grist.xz
+
+[perso] Invoices (xyz789UVW012)
+  -> /home/user/grist-backups/Personal/Finance/Invoices_2026-04-20_081948.grist.xz
+
+2 document(s) would be backed up.
+```
+
+A dry run resolves the real document list and the exact destination paths, so it
+**does call the API** (discovery and metadata) — which also validates the API key.
+It never creates a file or a directory. The plan goes to stdout while logs stay on
+stderr, so `grist-backup --all --dry-run 2>/dev/null` prints the plan alone.
+
+A target that already exists is flagged with `[overwrites existing file]`: a real
+run would replace it silently.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -343,9 +370,20 @@ The tool always logs to stderr — the redirection above captures both channels.
 ## Development
 
 ```bash
-uv run ruff check src/
-uv run ruff format src/
+uv sync                            # install dev dependencies
+uv run pytest                      # run the test suite
+uv run ruff check src/ tests/
+uv run ruff format src/ tests/
 ```
+
+CI runs the same three commands on Python 3.11 through 3.14
+(`.github/workflows/ci.yml`).
+
+The test suite covers CLI-level behaviour: filename building, output-path
+resolution, document metadata resolution, and `--dry-run` end to end (with the
+API calls stubbed out — the tests never touch the network).
+Direct coverage of `api.py` (HTTP handling, streaming, compression, temp-file
+cleanup) and `config.py` (discovery, parsing, validation) is not there yet.
 
 ## Building & Publishing
 
