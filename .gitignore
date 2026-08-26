@@ -20,5 +20,9 @@ dist/
 # Ruff cache
 .ruff_cache/
 
+# Test artefacts
+.pytest_cache/
+.coverage
+
 # macOS
 .DS_Store
