@@ -413,26 +413,11 @@ filename building, output-path resolution, metadata resolution and `--dry-run`
 end to end. No test touches the network: `urlopen` is stubbed for the whole
 suite, and an unstubbed call fails the test rather than reaching out.
 
-### Known bugs
+### Deliberate behaviours
 
-Each of these has a test asserting the **expected** behaviour, marked
-`xfail(strict=True)`. The suite stays green today; fix one and its test starts
-passing, which fails CI until the marker is removed. `pytest -ra` lists them.
-
-| Where | Problem |
-|-------|---------|
-| `api.py` `fetch_doc_metadata` | Documented as "never raises", but a JSON payload that is not an object — or a scalar `workspace` — raises `AttributeError`. |
-| `api.py` `fetch_account_docs` | The `isinstance(..., list)` guards only check the container: a non-object element raises `AttributeError` instead of `DiscoveryError`. |
-| `api.py` `fetch_account_docs` | `"docs": null` raises `TypeError`; the `[]` default only covers a missing key. |
-| `api.py` `download_document` | The `mkstemp` descriptor is only closed on the nominal path, so every early failure leaks one. |
-| `config.py` `load_config` | Only `TOMLDecodeError` becomes a `ConfigError`; an unreadable file surfaces a raw `OSError`. |
-| `config.py` `get_account_config` | An account that is not a table, or a non-list `docs`, raises `AttributeError` instead of `ConfigError`. |
-| `config.py` `_parse_discover` | The deduplication log promised by the docstring is missing when the whole-team entry comes first. |
-| `config.py` `get_backup_dir` | The only accessor without type validation: a non-string raises `TypeError` instead of `ConfigError`. |
-
-Some further behaviours are surprising but deliberate, and are pinned by
-ordinary tests rather than flagged as bugs — notably `discover = []` and
-`workspaces = []`, which select **no document at all** while reporting success.
+Some behaviours are surprising but deliberate, and are pinned by ordinary
+tests — notably `discover = []` and `workspaces = []`, which select **no
+document at all** while reporting success.
 
 ## Building & Publishing
 
