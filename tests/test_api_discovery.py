@@ -384,3 +384,15 @@ def test_non_object_doc_raises_discovery_error(route):
     route(one_team(ws(WORKSPACE, 42)))
     with pytest.raises(DiscoveryError):
         fetch_account_docs(SERVER, API_KEY)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="_require_object proves the element is an object but says "
+    "nothing about its values: an unhashable id reaches orgs_by_id[org_id] "
+    "and raises TypeError (api.py:217)",
+)
+def test_unhashable_org_id_raises_discovery_error(route):
+    route({ORGS: json_response([{"id": [1], "name": TEAM}])})
+    with pytest.raises(DiscoveryError):
+        fetch_account_docs(SERVER, API_KEY)

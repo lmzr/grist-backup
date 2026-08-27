@@ -111,6 +111,27 @@ def test_metadata_never_raises_on_scalar_workspace(fake_urlopen):
     assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="socket.timeout is an OSError but not a URLError, so a read "
+    "timeout escapes the two handlers and breaks 'Never raises' (api.py:76)",
+)
+def test_metadata_never_raises_on_timeout(fake_urlopen):
+    """A slow server is the realistic trigger, not a malformed payload."""
+    fake_urlopen(TimeoutError("timed out"))
+    assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="a non-UTF-8 body makes json.loads raise UnicodeDecodeError, "
+    "which is a ValueError but not a JSONDecodeError (api.py:84)",
+)
+def test_metadata_never_raises_on_non_utf8_body(fake_urlopen):
+    fake_urlopen(FakeResponse(b'\xff{"name": "Budget"}'))
+    assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
+
+
 # --- _get_json ------------------------------------------------------------
 
 

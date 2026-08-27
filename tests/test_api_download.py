@@ -259,3 +259,22 @@ def test_chunk_size_constant_drives_the_reads(fake_urlopen, target):
     assert api.CHUNK_SIZE == 8192
     assert sizes[0] == api.CHUNK_SIZE
     assert len(sizes) == 4  # two full chunks, the remainder, then the empty read
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="mkstemp runs before the try block, so a directory that cannot "
+    "be written raises a bare PermissionError; cli.py only catches "
+    "DownloadError (api.py:315)",
+)
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root writes to a read-only directory anyway",
+)
+def test_unwritable_directory_raises_download_error(fake_urlopen, tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    fake_urlopen(FakeResponse(CONTENT))
+    with pytest.raises(DownloadError):
+        download(locked / "Budget.grist.xz")

@@ -167,3 +167,17 @@ def test_permission_warning_precedes_parsing(cfg, caplog):
 def test_missing_file_raises_config_error(tmp_path):
     with pytest.raises(ConfigError):
         load_config(tmp_path / "gone.toml")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="tomllib decodes the bytes itself, so a non-UTF-8 file raises "
+    "UnicodeDecodeError -- neither an OSError nor a TOMLDecodeError, so "
+    "both handlers miss it (config.py:105)",
+)
+def test_non_utf8_file_raises_config_error(tmp_path):
+    """A latin-1 config holding an accented api_key is the realistic case."""
+    path = tmp_path / "latin1.toml"
+    path.write_bytes('api_key = "caf\u00e9"\n'.encode("latin-1"))
+    with pytest.raises(ConfigError):
+        load_config(path)
