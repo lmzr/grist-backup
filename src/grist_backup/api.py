@@ -319,27 +319,27 @@ def download_document(
     tmp_path = Path(tmp_path_str)
 
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        # The descriptor is adopted first, so unwinding the stack closes it
+        # whatever the exit path -- an early failure used to leak it.
+        with ExitStack() as stack:
+            raw_out = stack.enter_context(os.fdopen(tmp_fd, "wb"))
+            response = stack.enter_context(
+                urllib.request.urlopen(request, timeout=TIMEOUT)
+            )
             status = response.status
             if status != 200:
                 body = response.read(512).decode("utf-8", errors="replace")
                 msg = f"HTTP {status} from {url}: {body}"
                 raise DownloadError(msg, status=status)
 
+            out = stack.enter_context(lzma.open(raw_out, "wb")) if compress else raw_out
             total_in = 0
-            with ExitStack() as stack:
-                raw_out = stack.enter_context(os.fdopen(tmp_fd, "wb"))
-                out = (
-                    stack.enter_context(lzma.open(raw_out, "wb"))
-                    if compress
-                    else raw_out
-                )
-                while True:
-                    chunk = response.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    total_in += len(chunk)
+            while True:
+                chunk = response.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                out.write(chunk)
+                total_in += len(chunk)
 
         shutil.move(str(tmp_path), str(output_path))
         size = output_path.stat().st_size
