@@ -256,9 +256,12 @@ def list_account_names(config: dict) -> list[str]:
 def get_backup_dir(config: dict) -> Path | None:
     """Get the global backup_dir from config, if set."""
     backup_dir = config.get("backup_dir")
-    if backup_dir is not None:
-        return Path(os.path.expanduser(backup_dir))
-    return None
+    if backup_dir is None:
+        return None
+    if not isinstance(backup_dir, str):
+        msg = f"'backup_dir' must be a string, got {type(backup_dir).__name__}"
+        raise ConfigError(msg)
+    return Path(os.path.expanduser(backup_dir))
 
 
 def get_timestamp_format(config: dict) -> str:

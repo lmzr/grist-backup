@@ -53,11 +53,6 @@ def test_empty_backup_dir_becomes_the_current_directory():
     assert get_backup_dir({"backup_dir": ""}) == Path(".")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the only accessor without type validation -- a non-string "
-    "raises TypeError instead of ConfigError (config.py:257)",
-)
 @pytest.mark.parametrize("value", [5, ["a"], {"a": 1}])
 def test_non_string_backup_dir_raises_config_error(value):
     with pytest.raises(ConfigError):

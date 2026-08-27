@@ -391,11 +391,10 @@ def main() -> int:
         config = load_config(config_path)
         subdirs = get_subdirs(config)
         timestamp_format = get_timestamp_format(config)
+        backup_dir = get_backup_dir(config)
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
-
-    backup_dir = get_backup_dir(config)
 
     try:
         account_plan: list[
