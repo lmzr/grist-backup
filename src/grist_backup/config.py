@@ -108,6 +108,9 @@ def load_config(path: Path) -> dict:
     except tomllib.TOMLDecodeError as exc:
         msg = f"Invalid TOML in {path}: {exc}"
         raise ConfigError(msg) from exc
+    except OSError as exc:
+        msg = f"Cannot read config file {path}: {exc}"
+        raise ConfigError(msg) from exc
 
 
 def get_account_config(config: dict, account_name: str) -> AccountConfig:

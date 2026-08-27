@@ -164,11 +164,6 @@ def test_permission_warning_precedes_parsing(cfg, caplog):
     assert "readable by group/others" in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="only TOMLDecodeError becomes a ConfigError, so a file that "
-    "vanished or cannot be read surfaces a raw OSError (config.py:105)",
-)
 def test_missing_file_raises_config_error(tmp_path):
     with pytest.raises(ConfigError):
         load_config(tmp_path / "gone.toml")
