@@ -108,6 +108,11 @@ def load_config(path: Path) -> dict:
     except tomllib.TOMLDecodeError as exc:
         msg = f"Invalid TOML in {path}: {exc}"
         raise ConfigError(msg) from exc
+    except UnicodeDecodeError as exc:
+        # tomllib decodes the bytes itself, and TOML is UTF-8 by definition;
+        # a file in another encoding never reaches the TOML parser at all.
+        msg = f"Config file {path} is not valid UTF-8: {exc}"
+        raise ConfigError(msg) from exc
     except OSError as exc:
         msg = f"Cannot read config file {path}: {exc}"
         raise ConfigError(msg) from exc
