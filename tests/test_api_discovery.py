@@ -359,11 +359,6 @@ def test_null_docs_is_treated_as_empty(route):
     assert fetch_account_docs(SERVER, API_KEY) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the isinstance(list) guards only check the container; a "
-    "non-object element raises AttributeError instead of DiscoveryError",
-)
 @pytest.mark.parametrize("payload", [["Acme"], [None], [42]])
 def test_non_object_org_raises_discovery_error(route, payload):
     route({ORGS: json_response(payload)})
@@ -371,10 +366,6 @@ def test_non_object_org_raises_discovery_error(route, payload):
         fetch_account_docs(SERVER, API_KEY)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="same gap one level down, for workspace and document entries",
-)
 def test_non_object_workspace_raises_discovery_error(route):
     route(
         {

@@ -127,6 +127,17 @@ def _get_json(server: str, api_key: str, path: str) -> object:
         raise DiscoveryError(msg) from exc
 
 
+def _require_object(item: object, what: str) -> dict:
+    """Return a JSON object, or raise DiscoveryError describing what failed."""
+    if not isinstance(item, dict):
+        msg = (
+            f"Unexpected {what} in the API response: "
+            f"expected an object, got {type(item).__name__}"
+        )
+        raise DiscoveryError(msg)
+    return item
+
+
 def _team_labels(orgs: dict[int, dict], used: set[int]) -> dict[int, str | None]:
     """Map org id to the team name to display, disambiguating homonyms.
 
@@ -196,6 +207,7 @@ def fetch_account_docs(
     orgs_by_id: dict[int, dict] = {}
     collected: list[tuple[DocRef, DocMetadata, int]] = []
     for org in orgs_raw:
+        org = _require_object(org, "team entry")
         org_id = org.get("id")
         org_name = org.get("name")
         if org_id is None:
@@ -218,6 +230,7 @@ def fetch_account_docs(
             raise DiscoveryError(msg)
 
         for ws in ws_raw:
+            ws = _require_object(ws, "workspace entry")
             ws_name = ws.get("name")
             if ws.get("isSupportWorkspace"):
                 # Grist shares its sample docs with every account through a
