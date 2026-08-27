@@ -173,12 +173,16 @@ def test_whole_team_before_scoped_wins():
     assert result == [DiscoverEntry(team=TEAM, workspaces=None)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the docstring promises an info log whenever scoped entries "
-    "are dropped, but the whole-team-first case is silent (config.py:227)",
-)
 def test_whole_team_before_scoped_also_logs(caplog):
     caplog.set_level("INFO", logger="grist_backup.config")
     parse([{"team": TEAM}, {"team": TEAM, "workspaces": ["Finance"]}])
     assert "already covered as whole team" in caplog.text
+
+
+def test_two_whole_team_entries_log_nothing(caplog):
+    """Nothing is dropped when neither entry is workspace-scoped."""
+    caplog.set_level("INFO", logger="grist_backup.config")
+    assert parse([{"team": TEAM}, {"team": TEAM}]) == [
+        DiscoverEntry(team=TEAM, workspaces=None)
+    ]
+    assert "already covered as whole team" not in caplog.text

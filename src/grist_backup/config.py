@@ -227,7 +227,8 @@ def _parse_discover(raw: object, account_name: str) -> bool | list[DiscoverEntry
         if team in parsed:
             existing = parsed[team]
             if existing is None or workspaces is None:
-                if existing is not None:
+                dropped = existing if workspaces is None else workspaces
+                if dropped is not None:
                     logger.info(
                         "Account '%s' discover: team '%s' already covered as "
                         "whole team, dropping workspace-scoped entry",
