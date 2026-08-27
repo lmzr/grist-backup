@@ -47,6 +47,11 @@ class DiscoveryError(Exception):
     """Raised when listing documents via the API fails."""
 
 
+def _as_dict(value: object) -> dict:
+    """A JSON object, or an empty one -- for the paths that must not raise."""
+    return value if isinstance(value, dict) else {}
+
+
 def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
     """Fetch document metadata via GET /api/docs/{docId}.
 
@@ -78,8 +83,16 @@ def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
         logger.warning("Metadata for %s: invalid JSON (%s)", doc_id, exc)
         return DocMetadata()
 
-    workspace = data.get("workspace") or {}
-    org = workspace.get("org") or {}
+    if not isinstance(data, dict):
+        logger.warning(
+            "Metadata for %s: expected a JSON object, got %s",
+            doc_id,
+            type(data).__name__,
+        )
+        return DocMetadata()
+
+    workspace = _as_dict(data.get("workspace"))
+    org = _as_dict(workspace.get("org"))
     return DocMetadata(
         name=data.get("name"),
         workspace_name=workspace.get("name"),
