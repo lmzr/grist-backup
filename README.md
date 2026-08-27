@@ -413,23 +413,6 @@ filename building, output-path resolution, metadata resolution and `--dry-run`
 end to end. No test touches the network: `urlopen` is stubbed for the whole
 suite, and an unstubbed call fails the test rather than reaching out.
 
-### Known bugs
-
-Each of these has a test asserting the **expected** behaviour, marked
-`xfail(strict=True)`. The suite stays green today; fix one and its test starts
-passing, which fails CI until the marker is removed. `pytest -ra` lists them.
-
-They were found by fuzzing the entry points with malformed inputs rather than
-by a report from the field, and all four predate the hardening pass that
-removed the previous batch.
-
-| Where | Problem |
-|-------|---------|
-| `api.py` `fetch_doc_metadata` | Still not the "never raises" its docstring promises: a read timeout is an `OSError` but not a `URLError`, and a non-UTF-8 body raises `UnicodeDecodeError`, which is not a `JSONDecodeError`. |
-| `api.py` `fetch_account_docs` | The shape guards prove an element is an object, not that its values are sane: an unhashable `id` or team name raises `TypeError`. |
-| `api.py` `download_document` | `mkstemp` and `mkdir` run before the `try`, so an unwritable destination raises a bare `OSError` that `cli.py` does not catch. |
-| `config.py` `load_config` | `tomllib` decodes the bytes itself, so a non-UTF-8 config file raises `UnicodeDecodeError` — neither an `OSError` nor a `TOMLDecodeError`. |
-
 ### Deliberate behaviours
 
 Some behaviours are surprising but deliberate, and are pinned by ordinary
