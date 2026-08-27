@@ -1,6 +1,7 @@
 """Grist API client for downloading documents and fetching metadata."""
 
 import contextlib
+import http.client
 import json
 import logging
 import lzma
@@ -76,10 +77,16 @@ def fetch_doc_metadata(server: str, api_key: str, doc_id: str) -> DocMetadata:
     except urllib.error.URLError as exc:
         logger.warning("Metadata fetch for %s failed: %s", doc_id, exc.reason)
         return DocMetadata()
+    except (OSError, http.client.HTTPException) as exc:
+        # urlopen only wraps the connect phase in a URLError; a read timeout
+        # or a reset connection surfaces as a bare OSError, and a truncated
+        # body as an HTTPException, which is not even one.
+        logger.warning("Metadata fetch for %s failed: %s", doc_id, exc)
+        return DocMetadata()
 
     try:
         data = json.loads(payload)
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         logger.warning("Metadata for %s: invalid JSON (%s)", doc_id, exc)
         return DocMetadata()
 
@@ -119,10 +126,16 @@ def _get_json(server: str, api_key: str, path: str) -> object:
     except urllib.error.URLError as exc:
         msg = f"Connection error for {url}: {exc.reason}"
         raise DiscoveryError(msg) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # A read failure is an OSError, or not even that -- see above.
+        msg = f"Connection error for {url}: {exc}"
+        raise DiscoveryError(msg) from exc
 
     try:
         return json.loads(payload)
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        # json.loads decodes the bytes first, so a bad byte raises
+        # UnicodeDecodeError -- a ValueError, but not a JSONDecodeError.
         msg = f"Invalid JSON from {url}: {exc}"
         raise DiscoveryError(msg) from exc
 

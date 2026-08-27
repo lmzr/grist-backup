@@ -5,6 +5,7 @@ swallows every failure and returns an empty DocMetadata, while _get_json
 turns each one into a DiscoveryError.
 """
 
+import http.client
 import json
 import urllib.error
 
@@ -28,6 +29,14 @@ from tests.conftest import (
     json_response,
     url_error,
 )
+
+
+class Truncated(FakeResponse):
+    """A response that dies mid-body, as a dropped connection leaves it."""
+
+    def read(self, size=-1):
+        raise http.client.IncompleteRead(b'{"na')
+
 
 FULL_PAYLOAD = {
     "name": DOC_NAME,
@@ -111,22 +120,18 @@ def test_metadata_never_raises_on_scalar_workspace(fake_urlopen):
     assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="socket.timeout is an OSError but not a URLError, so a read "
-    "timeout escapes the two handlers and breaks 'Never raises' (api.py:76)",
-)
 def test_metadata_never_raises_on_timeout(fake_urlopen):
     """A slow server is the realistic trigger, not a malformed payload."""
     fake_urlopen(TimeoutError("timed out"))
     assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a non-UTF-8 body makes json.loads raise UnicodeDecodeError, "
-    "which is a ValueError but not a JSONDecodeError (api.py:84)",
-)
+def test_metadata_never_raises_on_truncated_body(fake_urlopen):
+    """A truncated response raises IncompleteRead, not even an OSError."""
+    fake_urlopen(Truncated())
+    assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
+
+
 def test_metadata_never_raises_on_non_utf8_body(fake_urlopen):
     fake_urlopen(FakeResponse(b'\xff{"name": "Budget"}'))
     assert fetch_doc_metadata(SERVER, API_KEY, DOC_ID) == DocMetadata()
@@ -187,3 +192,28 @@ def test_get_json_invalid_json_raises(fake_urlopen):
         _get_json(SERVER, API_KEY, "/api/orgs")
     assert str(exc.value).startswith(f"Invalid JSON from {SERVER}/api/orgs:")
     assert isinstance(exc.value.__cause__, json.JSONDecodeError)
+
+
+def test_get_json_timeout_raises(fake_urlopen):
+    """A read timeout is an OSError but not a URLError; the contract holds."""
+    fake_urlopen(TimeoutError("timed out"))
+    with pytest.raises(DiscoveryError) as exc:
+        _get_json(SERVER, API_KEY, "/api/orgs")
+    assert str(exc.value) == f"Connection error for {SERVER}/api/orgs: timed out"
+    assert isinstance(exc.value.__cause__, TimeoutError)
+
+
+def test_get_json_non_utf8_body_raises(fake_urlopen):
+    fake_urlopen(FakeResponse(b'\xff[{"id": 1}]'))
+    with pytest.raises(DiscoveryError) as exc:
+        _get_json(SERVER, API_KEY, "/api/orgs")
+    assert str(exc.value).startswith(f"Invalid JSON from {SERVER}/api/orgs:")
+    assert isinstance(exc.value.__cause__, UnicodeDecodeError)
+
+
+def test_get_json_truncated_body_raises(fake_urlopen):
+    fake_urlopen(Truncated())
+    with pytest.raises(DiscoveryError) as exc:
+        _get_json(SERVER, API_KEY, "/api/orgs")
+    assert str(exc.value).startswith(f"Connection error for {SERVER}/api/orgs:")
+    assert isinstance(exc.value.__cause__, http.client.IncompleteRead)
