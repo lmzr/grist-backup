@@ -349,11 +349,6 @@ def test_connection_error_propagates_as_discovery_error(route):
         fetch_account_docs(SERVER, API_KEY)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="'docs': null yields None, since the {} default only covers a "
-    "missing key -- iterating it raises TypeError (api.py:210)",
-)
 def test_null_docs_is_treated_as_empty(route):
     route(one_team({"name": WORKSPACE, "docs": None}))
     assert fetch_account_docs(SERVER, API_KEY) == []
@@ -373,5 +368,19 @@ def test_non_object_workspace_raises_discovery_error(route):
             "/api/orgs/1/workspaces": json_response(["Finance"]),
         }
     )
+    with pytest.raises(DiscoveryError):
+        fetch_account_docs(SERVER, API_KEY)
+
+
+def test_non_list_docs_raises_discovery_error(route):
+    route(one_team({"name": WORKSPACE, "docs": "Budget"}))
+    with pytest.raises(DiscoveryError):
+        fetch_account_docs(SERVER, API_KEY)
+
+
+def test_non_object_doc_raises_discovery_error(route):
+    """A well-formed docs list whose elements are not objects -- the case
+    the non-list guard above cannot reach."""
+    route(one_team(ws(WORKSPACE, 42)))
     with pytest.raises(DiscoveryError):
         fetch_account_docs(SERVER, API_KEY)

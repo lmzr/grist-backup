@@ -253,7 +253,18 @@ def fetch_account_docs(
                 continue
             if ws_filter_set is not None and ws_name not in ws_filter_set:
                 continue
-            for doc in ws.get("docs", []):
+            docs_raw = ws.get("docs")
+            if docs_raw is None:
+                docs_raw = []
+            if not isinstance(docs_raw, list):
+                msg = (
+                    f"Unexpected 'docs' for workspace {ws_name!r}: "
+                    f"expected a list, got {type(docs_raw).__name__}"
+                )
+                raise DiscoveryError(msg)
+
+            for doc in docs_raw:
+                doc = _require_object(doc, "document entry")
                 doc_id = doc.get("id")
                 if not doc_id:
                     continue
