@@ -412,6 +412,15 @@ def download_document(
         msg = f"Connection error for {url}: {exc.reason}"
         raise DownloadError(msg) from exc
 
+    except (TimeoutError, ConnectionError, http.client.HTTPException) as exc:
+        # A stalled server, a reset connection, a truncated body: the read
+        # failures worth translating. Narrow on purpose -- any other OSError
+        # from the read loop or the final move is a local disk failure and
+        # keeps propagating untranslated.
+        _cleanup(tmp_path)
+        msg = f"Connection error for {url}: {exc}"
+        raise DownloadError(msg) from exc
+
     except Exception:
         _cleanup(tmp_path)
         raise

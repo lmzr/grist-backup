@@ -184,6 +184,40 @@ def test_read_failure_cleans_up_and_propagates(fake_urlopen, target):
     assert_clean(target)
 
 
+def test_read_timeout_raises_download_error(fake_urlopen, target):
+    """A stalled server, not a local disk failure -- so it becomes a
+    DownloadError instead of propagating like the OSError above."""
+
+    class Stalling(FakeResponse):
+        def read(self, size=-1):
+            raise TimeoutError("timed out")
+
+    fake_urlopen(Stalling(CONTENT))
+    with pytest.raises(DownloadError) as exc:
+        download(target)
+    assert exc.value.status is None
+    assert str(exc.value) == (
+        f"Connection error for {SERVER}/api/docs/{DOC_ID}/download: timed out"
+    )
+    assert_clean(target)
+
+
+def test_connection_reset_raises_download_error(fake_urlopen, target):
+    """The server drops the connection mid-transfer: one failed document,
+    not a traceback that aborts every remaining account."""
+
+    class Dropping(FakeResponse):
+        def read(self, size=-1):
+            raise ConnectionResetError("connection reset by peer")
+
+    fake_urlopen(Dropping(CONTENT))
+    with pytest.raises(DownloadError) as exc:
+        download(target)
+    assert exc.value.status is None
+    assert "connection reset by peer" in str(exc.value)
+    assert_clean(target)
+
+
 def test_move_failure_cleans_up_and_propagates(fake_urlopen, target, monkeypatch):
     def _boom(src, dst):
         raise OSError("cross-device link")
