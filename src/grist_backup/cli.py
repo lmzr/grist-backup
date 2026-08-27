@@ -166,6 +166,21 @@ def _resolve_doc_context(
     return name, parts
 
 
+def _make_dirs(base: Path) -> None:
+    """Create a destination directory, or fail the way a download does.
+
+    `download_document` raises DownloadError for this exact failure, but it
+    never gets the chance: the tree is built here first. Raising the same
+    error keeps one unwritable destination to a single failed document
+    instead of a traceback that aborts the whole run.
+    """
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        msg = f"Cannot write to {base}: {exc}"
+        raise DownloadError(msg) from exc
+
+
 def _resolve_output_path(
     doc_name: str,
     subdir_parts: list[str],
@@ -197,7 +212,7 @@ def _resolve_output_path(
             for part in subdir_parts:
                 base = base / part
             if create_dirs:
-                base.mkdir(parents=True, exist_ok=True)
+                _make_dirs(base)
             return base / filename
         # Single-doc explicit filename — ignore subdirs to honor user's choice
         return out
@@ -206,7 +221,7 @@ def _resolve_output_path(
     for part in subdir_parts:
         base = base / part
     if create_dirs:
-        base.mkdir(parents=True, exist_ok=True)
+        _make_dirs(base)
     return base / filename
 
 
@@ -332,22 +347,24 @@ def _backup_account(
         doc_name, subdir_parts = _resolve_doc_context(
             doc, account_name, account, subdirs, hint
         )
-        output_path = _resolve_output_path(
-            doc_name,
-            subdir_parts,
-            output_arg,
-            backup_dir,
-            compress=compress,
-            force_directory=force_directory,
-            timestamp_format=timestamp_format,
-            create_dirs=not dry_run,
-        )
-        if dry_run:
-            _print_plan_entry(account_name, doc_name, doc.id, output_path)
-            succeeded += 1
-            continue
-        logger.info("[%s] Downloading '%s' (id: %s)...", account_name, doc_name, doc.id)
         try:
+            output_path = _resolve_output_path(
+                doc_name,
+                subdir_parts,
+                output_arg,
+                backup_dir,
+                compress=compress,
+                force_directory=force_directory,
+                timestamp_format=timestamp_format,
+                create_dirs=not dry_run,
+            )
+            if dry_run:
+                _print_plan_entry(account_name, doc_name, doc.id, output_path)
+                succeeded += 1
+                continue
+            logger.info(
+                "[%s] Downloading '%s' (id: %s)...", account_name, doc_name, doc.id
+            )
             download_document(
                 server=account.server,
                 api_key=account.api_key,

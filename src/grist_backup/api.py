@@ -351,11 +351,17 @@ def download_document(
     )
 
     output_dir = output_path.parent
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    tmp_fd, tmp_path_str = tempfile.mkstemp(
-        suffix=output_path.suffix + ".tmp", dir=output_dir
-    )
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        tmp_fd, tmp_path_str = tempfile.mkstemp(
+            suffix=output_path.suffix + ".tmp", dir=output_dir
+        )
+    except OSError as exc:
+        # Outside the try below on purpose: nothing has been created yet, so
+        # there is nothing to clean up -- but the caller only catches
+        # DownloadError, so an unwritable destination must arrive as one.
+        msg = f"Cannot write to {output_dir}: {exc}"
+        raise DownloadError(msg) from exc
     tmp_path = Path(tmp_path_str)
 
     try:

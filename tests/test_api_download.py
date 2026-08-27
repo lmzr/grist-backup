@@ -261,12 +261,6 @@ def test_chunk_size_constant_drives_the_reads(fake_urlopen, target):
     assert len(sizes) == 4  # two full chunks, the remainder, then the empty read
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="mkstemp runs before the try block, so a directory that cannot "
-    "be written raises a bare PermissionError; cli.py only catches "
-    "DownloadError (api.py:315)",
-)
 @pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0,
     reason="root writes to a read-only directory anyway",

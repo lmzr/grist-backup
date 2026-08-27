@@ -4,6 +4,11 @@ The `create_dirs=False` tests are the core guarantee of --dry-run: the
 path must be computed identically, but nothing may touch the filesystem.
 """
 
+import os
+
+import pytest
+
+from grist_backup.api import DownloadError
 from grist_backup.cli import _resolve_output_path
 
 TS = "FIXED"
@@ -91,3 +96,25 @@ def test_falls_back_to_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = resolve(backup_dir=None, create_dirs=False)
     assert path == tmp_path / "Budget_FIXED.grist.xz"
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root writes to a read-only directory anyway",
+)
+@pytest.mark.parametrize("via", ["backup_dir", "output_arg"])
+def test_unwritable_destination_raises_download_error(tmp_path, via):
+    """The tree is built here, before download_document ever runs, so this
+    is the layer that must turn an unwritable destination into a counted
+    failure rather than a traceback."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    kwargs = (
+        {"backup_dir": locked}
+        if via == "backup_dir"
+        else {"output_arg": str(locked), "force_directory": True}
+    )
+    with pytest.raises(DownloadError) as exc:
+        resolve(subdir_parts=["Acme"], **kwargs)
+    assert str(exc.value).startswith(f"Cannot write to {locked / 'Acme'}:")
