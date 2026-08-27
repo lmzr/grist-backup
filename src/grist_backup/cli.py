@@ -113,6 +113,16 @@ def _default_filename(doc_name: str, *, compress: bool, timestamp_format: str) -
     return f"{_sanitize(doc_name)}_{now}{suffix}"
 
 
+def _as_name(value: object) -> str | None:
+    """A metadata field fit for a filename, or None.
+
+    The API is free to answer with a list where a name is expected. Such a
+    value is treated as missing -- the fallbacks below already know what to
+    do with that -- rather than reaching `_sanitize` and raising TypeError.
+    """
+    return value if isinstance(value, str) and value else None
+
+
 def _resolve_doc_context(
     doc: DocRef,
     account_name: str,
@@ -130,19 +140,23 @@ def _resolve_doc_context(
     Returns (doc_name, subdir_parts) with already sanitized parts (missing
     metadata components are dropped silently).
     """
-    need_name = doc.name is None and not hint.name
-    need_team = "team" in subdirs and not hint.team_name
-    need_workspace = "workspace" in subdirs and not hint.workspace_name
+    hint_name = _as_name(hint.name)
+    hint_team = _as_name(hint.team_name)
+    hint_ws = _as_name(hint.workspace_name)
+
+    need_name = doc.name is None and not hint_name
+    need_team = "team" in subdirs and not hint_team
+    need_workspace = "workspace" in subdirs and not hint_ws
 
     if need_name or need_team or need_workspace:
         fetched = fetch_doc_metadata(account.server, account.api_key, doc.id)
-        name_src = hint.name or fetched.name
-        team_src = hint.team_name or fetched.team_name
-        ws_src = hint.workspace_name or fetched.workspace_name
+        name_src = hint_name or _as_name(fetched.name)
+        team_src = hint_team or _as_name(fetched.team_name)
+        ws_src = hint_ws or _as_name(fetched.workspace_name)
     else:
-        name_src = hint.name
-        team_src = hint.team_name
-        ws_src = hint.workspace_name
+        name_src = hint_name
+        team_src = hint_team
+        ws_src = hint_ws
 
     if doc.name:
         name = doc.name

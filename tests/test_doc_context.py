@@ -126,3 +126,30 @@ def test_subdir_components_are_sanitized(account, fetched):
         DocMetadata(),
     )
     assert parts == ["Acme_Corp", "R&D_ 2026"]
+
+
+def test_malformed_hint_name_is_treated_as_missing(account, fetched):
+    """A list where the API promised a string must not reach _sanitize.
+
+    Treated exactly like an absent name: the metadata fetch is attempted,
+    then the id is used.
+    """
+    calls = fetched(DocMetadata())
+    name, _ = cli._resolve_doc_context(
+        DocRef(id=DOC_ID), ACCOUNT, account, [], DocMetadata(name=["Budget"])
+    )
+    assert name == DOC_ID
+    assert calls == [DOC_ID]
+
+
+def test_malformed_subdir_components_are_dropped(account, fetched):
+    calls = fetched(DocMetadata())
+    _, parts = cli._resolve_doc_context(
+        DocRef(id=DOC_ID, name="Budget"),
+        ACCOUNT,
+        account,
+        ["team", "workspace"],
+        DocMetadata(team_name=["Acme"], workspace_name={"n": 1}),
+    )
+    assert parts == []
+    assert calls == [DOC_ID]
