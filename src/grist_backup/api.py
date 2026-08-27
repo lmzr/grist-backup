@@ -11,6 +11,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from collections import Counter
+from collections.abc import Container
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,6 +152,32 @@ def _require_object(item: object, what: str) -> dict:
     return item
 
 
+def _require_hashable(value: object, what: str) -> object:
+    """Return a value fit to key a dict, or raise DiscoveryError.
+
+    `_require_object` proves an element is an object and says nothing about
+    its values: a JSON array reaching `orgs_by_id[org_id]` would raise a bare
+    TypeError, which no caller catches.
+    """
+    if isinstance(value, (dict, list)):
+        msg = (
+            f"Unexpected {what} in the API response: "
+            f"expected a scalar, got {type(value).__name__}"
+        )
+        raise DiscoveryError(msg)
+    return value
+
+
+def _in_filter(name: object, allowed: Container[str] | None) -> bool:
+    """Is `name` listed in a scope filter? Tolerates a malformed name.
+
+    A filter entry is always a string, so a name of any other type matches
+    nothing -- and an unhashable one would make a bare `in` test raise
+    TypeError instead of simply not matching.
+    """
+    return allowed is not None and isinstance(name, str) and name in allowed
+
+
 def _team_labels(orgs: dict[int, dict], used: set[int]) -> dict[int, str | None]:
     """Map org id to the team name to display, disambiguating homonyms.
 
@@ -221,11 +248,11 @@ def fetch_account_docs(
     collected: list[tuple[DocRef, DocMetadata, int]] = []
     for org in orgs_raw:
         org = _require_object(org, "team entry")
-        org_id = org.get("id")
+        org_id = _require_hashable(org.get("id"), "team id")
         org_name = org.get("name")
         if org_id is None:
             continue
-        if team_filter is not None and org_name not in team_filter:
+        if team_filter is not None and not _in_filter(org_name, team_filter):
             continue
         orgs_by_id[org_id] = org
 
@@ -251,7 +278,7 @@ def fetch_account_docs(
                 # before the scope filter so it can never be selected at all
                 # -- but say so out loud when the config asked for it by name,
                 # otherwise the run ends on an unexplained "no docs found".
-                if ws_filter_set is not None and ws_name in ws_filter_set:
+                if _in_filter(ws_name, ws_filter_set):
                     logger.warning(
                         "Workspace %r of team %r is a Grist support workspace"
                         " (read-only samples) and is never backed up, despite"
@@ -264,7 +291,7 @@ def fetch_account_docs(
                         "Skipping support workspace %r in team %r", ws_name, org_name
                     )
                 continue
-            if ws_filter_set is not None and ws_name not in ws_filter_set:
+            if ws_filter_set is not None and not _in_filter(ws_name, ws_filter_set):
                 continue
             docs_raw = ws.get("docs")
             if docs_raw is None:

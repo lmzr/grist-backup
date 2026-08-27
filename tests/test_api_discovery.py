@@ -300,6 +300,22 @@ def test_org_without_id_is_skipped(route):
     assert [c.path for c in calls] == [ORGS]
 
 
+@pytest.mark.parametrize("bad_name", [["a"], {"b": 1}])
+def test_scoped_unhashable_team_name_matches_nothing(route, bad_name):
+    """A scope entry is always a string, so a malformed name matches none of
+    them -- rather than making the lookup raise TypeError."""
+    calls = route({ORGS: orgs({"id": 1, "name": bad_name})})
+    assert fetch_account_docs(SERVER, API_KEY, [DiscoverEntry(TEAM)]) == []
+    assert [c.path for c in calls] == [ORGS]
+
+
+@pytest.mark.parametrize("bad_name", [["a"], {"b": 1}])
+def test_scoped_unhashable_workspace_name_matches_nothing(route, bad_name):
+    route(one_team(ws(bad_name, doc())))
+    scope = [DiscoverEntry(TEAM, [WORKSPACE])]
+    assert fetch_account_docs(SERVER, API_KEY, scope) == []
+
+
 @pytest.mark.parametrize("bad_id", [None, "", 0])
 def test_doc_without_usable_id_is_skipped(route, bad_id):
     route(one_team(ws(WORKSPACE, {"id": bad_id, "name": DOC_NAME}, doc())))
@@ -386,12 +402,6 @@ def test_non_object_doc_raises_discovery_error(route):
         fetch_account_docs(SERVER, API_KEY)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_require_object proves the element is an object but says "
-    "nothing about its values: an unhashable id reaches orgs_by_id[org_id] "
-    "and raises TypeError (api.py:217)",
-)
 def test_unhashable_org_id_raises_discovery_error(route):
     route({ORGS: json_response([{"id": [1], "name": TEAM}])})
     with pytest.raises(DiscoveryError):
