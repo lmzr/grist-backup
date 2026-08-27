@@ -103,7 +103,7 @@ def test_metadata_does_not_validate_field_types(fake_urlopen):
 @pytest.mark.xfail(
     strict=True,
     reason="docstring promises 'Never raises', but a non-object JSON "
-    "payload reaches data.get() and raises AttributeError (api.py:80)",
+    "payload reaches data.get() and raises AttributeError (api.py:81)",
 )
 @pytest.mark.parametrize("payload", ['"oops"', "[1, 2]", "42", "null"])
 def test_metadata_never_raises_on_non_object_json(fake_urlopen, payload):
@@ -114,7 +114,7 @@ def test_metadata_never_raises_on_non_object_json(fake_urlopen, payload):
 @pytest.mark.xfail(
     strict=True,
     reason="a string 'workspace' is truthy, so `or {}` does not guard "
-    "the following .get('org') call (api.py:81)",
+    "the following .get('org') call (api.py:82)",
 )
 def test_metadata_never_raises_on_scalar_workspace(fake_urlopen):
     fake_urlopen(json_response({"workspace": WORKSPACE}))

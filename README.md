@@ -136,6 +136,25 @@ Controls how backups are organized under `backup_dir`:
 `team` and `workspace` come from the Grist API; `account` is the name you
 defined in the config (`[accounts.<name>]`).
 
+Two teams can legitimately share a name — every user's personal site is
+called `Personal`, so one shared with you collides with your own. When
+auto-discovery returns documents from two teams of the same name **within one
+account**, both directories are suffixed to keep them apart:
+`Personal (mysite)` / `Personal (othersite)`, falling back to the org id when
+Grist reports no domain.
+
+Three limits to know:
+
+- Only teams contributing at least one document take part, so a name you use
+  alone is never suffixed. The flip side is that a label depends on the rest
+  of the run: a homonym team appearing — or losing its last document — moves
+  the other team's backups to a different directory.
+- Detection is **per account**. Two accounts each holding a team named
+  `Personal` still write to the same `Personal/` directory under `--all`; use
+  `subdirs = ["account", "team"]` to separate them.
+- It applies to discovery only — the explicit `docs` list resolves each
+  document on its own and structurally cannot detect a collision.
+
 ### Auto-discovery of documents
 
 Instead of listing each doc in the config, you can let the tool fetch the
@@ -196,6 +215,16 @@ Discovery enumerates teams via `GET /api/orgs`, then workspaces+docs via
 `GET /api/orgs/{orgId}/workspaces`. Because those responses already contain
 team and workspace names, per-doc metadata fetches are skipped during the
 download phase.
+
+Workspaces flagged `isSupportWorkspace` by the API are **always excluded**,
+scope or no scope. That flag marks the read-only sample workspace Grist shares
+with every account — usually named `Examples & Templates`, though its contents
+vary. Those documents are not yours, you cannot delete them, and the Grist web
+UI hides them too. The skip is logged at debug level, except when the
+workspace was named explicitly in a `discover` scope: that run would otherwise
+end on an unexplained "no docs found", so it warns instead. Documents genuinely
+shared *with* you in read-only are unaffected and still backed up — filtering
+those is left to a future config option.
 
 If the discovery API call fails (network, auth…), the account is treated
 as failed: exit code 2 with `-a`, or skipped with a warning under `--all`.

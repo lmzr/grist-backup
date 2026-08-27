@@ -219,7 +219,7 @@ def open_fd_count():
 @pytest.mark.xfail(
     strict=True,
     reason="the mkstemp file descriptor is only closed by os.fdopen on "
-    "the nominal path; every early failure leaks it (api.py:214)",
+    "the nominal path; every early failure leaks it (api.py:259)",
 )
 def test_no_file_descriptor_leak_on_failure(fake_urlopen, target):
     before = open_fd_count()

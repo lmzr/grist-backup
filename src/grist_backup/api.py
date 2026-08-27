@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import urllib.error
 import urllib.request
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -113,6 +114,37 @@ def _get_json(server: str, api_key: str, path: str) -> object:
         raise DiscoveryError(msg) from exc
 
 
+def _team_labels(orgs: dict[int, dict], used: set[int]) -> dict[int, str | None]:
+    """Map org id to the team name to display, disambiguating homonyms.
+
+    Only the orgs listed in `used` -- those that actually contributed a
+    document, necessarily a subset of `orgs` -- take part, so an org filtered
+    down to nothing (a support-only org, say) never forces a suffix onto its
+    homonym. When several orgs do share a name, every one of them is suffixed
+    with its domain, or with its id when the API reports no domain.
+
+    Consequence to know: since only contributing orgs are counted, a team's
+    label depends on the rest of the run. A homonym team appearing (or losing
+    its last document) moves the backups of the other one to a different
+    directory.
+    """
+    names = Counter(
+        name
+        for org_id in used
+        if isinstance(name := orgs[org_id].get("name"), str) and name
+    )
+    duplicated = {name for name, count in names.items() if count > 1}
+
+    labels: dict[int, str | None] = {}
+    for org_id in used:
+        org = orgs[org_id]
+        name = org.get("name")
+        if isinstance(name, str) and name in duplicated:
+            name = f"{name} ({org.get('domain') or org_id})"
+        labels[org_id] = name
+    return labels
+
+
 def fetch_account_docs(
     server: str,
     api_key: str,
@@ -125,9 +157,16 @@ def fetch_account_docs(
     accessible doc. When `scope` is provided, each entry restricts results
     to the given team (and optionally to specific workspaces within it).
 
+    Workspaces flagged `isSupportWorkspace` are always skipped: they hold the
+    read-only sample documents Grist shares with every account, and the Grist
+    web UI hides them too.
+
     Returns a list of (DocRef, DocMetadata) pairs; metadata is pre-populated
     with team_name, workspace_name, and name from the API — allowing callers
-    to skip per-doc metadata fetches. Raises DiscoveryError on failure.
+    to skip per-doc metadata fetches. When two teams contributing documents
+    share a name, both team_name values are suffixed to keep them apart; the
+    scope filter still matches on the raw name. Raises DiscoveryError on
+    failure.
     """
     orgs_raw = _get_json(server, api_key, "/api/orgs")
     if not isinstance(orgs_raw, list):
@@ -141,7 +180,8 @@ def fetch_account_docs(
     else:
         team_filter = {entry.team: entry.workspaces for entry in scope}
 
-    results: list[tuple[DocRef, DocMetadata]] = []
+    orgs_by_id: dict[int, dict] = {}
+    collected: list[tuple[DocRef, DocMetadata, int]] = []
     for org in orgs_raw:
         org_id = org.get("id")
         org_name = org.get("name")
@@ -149,6 +189,7 @@ def fetch_account_docs(
             continue
         if team_filter is not None and org_name not in team_filter:
             continue
+        orgs_by_id[org_id] = org
 
         ws_filter: list[str] | None = (
             team_filter[org_name] if team_filter is not None else None
@@ -165,6 +206,25 @@ def fetch_account_docs(
 
         for ws in ws_raw:
             ws_name = ws.get("name")
+            if ws.get("isSupportWorkspace"):
+                # Grist shares its sample docs with every account through a
+                # read-only "support" workspace the web UI hides. Skip it
+                # before the scope filter so it can never be selected at all
+                # -- but say so out loud when the config asked for it by name,
+                # otherwise the run ends on an unexplained "no docs found".
+                if ws_filter_set is not None and ws_name in ws_filter_set:
+                    logger.warning(
+                        "Workspace %r of team %r is a Grist support workspace"
+                        " (read-only samples) and is never backed up, despite"
+                        " being listed in discover",
+                        ws_name,
+                        org_name,
+                    )
+                else:
+                    logger.debug(
+                        "Skipping support workspace %r in team %r", ws_name, org_name
+                    )
+                continue
             if ws_filter_set is not None and ws_name not in ws_filter_set:
                 continue
             for doc in ws.get("docs", []):
@@ -172,7 +232,7 @@ def fetch_account_docs(
                 if not doc_id:
                     continue
                 doc_name = doc.get("name")
-                results.append(
+                collected.append(
                     (
                         DocRef(id=doc_id, name=None),
                         DocMetadata(
@@ -180,9 +240,14 @@ def fetch_account_docs(
                             workspace_name=ws_name,
                             team_name=org_name,
                         ),
+                        org_id,
                     )
                 )
-    return results
+
+    labels = _team_labels(orgs_by_id, {org_id for _, _, org_id in collected})
+    for _, metadata, org_id in collected:
+        metadata.team_name = labels[org_id]
+    return [(ref, metadata) for ref, metadata, _ in collected]
 
 
 def download_document(

@@ -24,6 +24,7 @@ ORGS = "/api/orgs"
 OTHER_TEAM = "Globex"
 OTHER_WS = "Research"
 OTHER_DOC_ID = "zZzZ0987654321"
+SUPPORT_WS = "Examples & Templates"
 
 
 def orgs(*entries):
@@ -36,8 +37,9 @@ def workspaces(*entries):
     return json_response(list(entries))
 
 
-def ws(name, *docs):
-    return {"name": name, "docs": list(docs)}
+def ws(name, *docs, support=False):
+    """A workspace entry -- the API always reports isSupportWorkspace."""
+    return {"name": name, "docs": list(docs), "isSupportWorkspace": support}
 
 
 def doc(doc_id=DOC_ID, name=DOC_NAME):
@@ -164,6 +166,131 @@ def test_duplicate_org_names_both_match(route):
     assert len(fetch_account_docs(SERVER, API_KEY, [DiscoverEntry(TEAM)])) == 2
 
 
+# --- support workspaces ---------------------------------------------------
+
+
+def test_support_workspace_is_skipped(route):
+    """Grist shares read-only sample docs the web UI hides; so do we."""
+    route(one_team(ws(SUPPORT_WS, doc(), support=True)))
+    assert fetch_account_docs(SERVER, API_KEY) == []
+
+
+def test_support_workspace_does_not_hide_its_siblings(route):
+    route(
+        one_team(
+            ws(SUPPORT_WS, doc(OTHER_DOC_ID), support=True),
+            ws(WORKSPACE, doc()),
+        )
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [r.id for r, _ in result] == [DOC_ID]
+
+
+def test_support_workspace_named_in_scope_is_still_skipped(route):
+    """The skip happens before the scope filter, so it cannot be opted into."""
+    route(one_team(ws(SUPPORT_WS, doc(), support=True)))
+    scope = [DiscoverEntry(TEAM, [SUPPORT_WS])]
+    assert fetch_account_docs(SERVER, API_KEY, scope) == []
+
+
+def test_support_workspace_named_in_scope_warns(route, caplog):
+    """Asked for by name and dropped anyway -- that must not be silent."""
+    route(one_team(ws(SUPPORT_WS, doc(), support=True)))
+    fetch_account_docs(SERVER, API_KEY, [DiscoverEntry(TEAM, [SUPPORT_WS])])
+    assert "support workspace" in caplog.text
+    assert caplog.records[0].levelname == "WARNING"
+
+
+def test_unscoped_support_skip_stays_quiet(route, caplog):
+    route(one_team(ws(SUPPORT_WS, doc(), support=True)))
+    fetch_account_docs(SERVER, API_KEY)
+    assert caplog.text == ""
+
+
+# --- homonym teams --------------------------------------------------------
+
+
+def test_homonym_teams_are_suffixed_with_their_domain(route):
+    route(
+        {
+            ORGS: orgs(
+                {"id": 1, "name": TEAM, "domain": "acme-eu"},
+                {"id": 2, "name": TEAM, "domain": "acme-us"},
+            ),
+            "/api/orgs/1/workspaces": workspaces(ws(WORKSPACE, doc())),
+            "/api/orgs/2/workspaces": workspaces(ws(OTHER_WS, doc(OTHER_DOC_ID))),
+        }
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [m.team_name for _, m in result] == [
+        f"{TEAM} (acme-eu)",
+        f"{TEAM} (acme-us)",
+    ]
+
+
+@pytest.mark.parametrize("no_domain", [{}, {"domain": None}, {"domain": ""}])
+def test_homonym_teams_without_domain_fall_back_to_the_org_id(route, no_domain):
+    route(
+        {
+            ORGS: orgs(
+                {"id": 1, "name": TEAM, **no_domain},
+                {"id": 2, "name": TEAM, **no_domain},
+            ),
+            "/api/orgs/1/workspaces": workspaces(ws(WORKSPACE, doc())),
+            "/api/orgs/2/workspaces": workspaces(ws(OTHER_WS, doc(OTHER_DOC_ID))),
+        }
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [m.team_name for _, m in result] == [f"{TEAM} (1)", f"{TEAM} (2)"]
+
+
+def test_support_only_homonym_leaves_the_real_team_alone(route):
+    """The real case: a user's "Personal" org and Grist's support one."""
+    route(
+        {
+            ORGS: orgs(
+                {"id": 1, "name": TEAM, "domain": "docs-1"},
+                {"id": 2, "name": TEAM, "domain": "docs-26"},
+            ),
+            "/api/orgs/1/workspaces": workspaces(ws(WORKSPACE, doc())),
+            "/api/orgs/2/workspaces": workspaces(
+                ws(SUPPORT_WS, doc(OTHER_DOC_ID), support=True)
+            ),
+        }
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [(r.id, m.team_name) for r, m in result] == [(DOC_ID, TEAM)]
+
+
+@pytest.mark.parametrize("bad_name", [["a"], {"b": 1}])
+def test_unhashable_team_name_does_not_raise(route, bad_name):
+    """A malformed name must not blow up the homonym counter."""
+    route(
+        {
+            ORGS: orgs({"id": 1, "name": bad_name}),
+            "/api/orgs/1/workspaces": workspaces(ws(WORKSPACE, doc())),
+        }
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [m.team_name for _, m in result] == [bad_name]
+
+
+def test_team_without_any_doc_leaves_its_homonym_alone(route):
+    """Only teams that contribute a document take part in a collision."""
+    route(
+        {
+            ORGS: orgs(
+                {"id": 1, "name": TEAM, "domain": "acme-eu"},
+                {"id": 2, "name": TEAM, "domain": "acme-us"},
+            ),
+            "/api/orgs/1/workspaces": workspaces(ws(WORKSPACE, doc())),
+            "/api/orgs/2/workspaces": workspaces(ws(OTHER_WS)),
+        }
+    )
+    result = fetch_account_docs(SERVER, API_KEY)
+    assert [m.team_name for _, m in result] == [TEAM]
+
+
 # --- silent skips ---------------------------------------------------------
 
 
@@ -225,7 +352,7 @@ def test_connection_error_propagates_as_discovery_error(route):
 @pytest.mark.xfail(
     strict=True,
     reason="'docs': null yields None, since the {} default only covers a "
-    "missing key -- iterating it raises TypeError (api.py:170)",
+    "missing key -- iterating it raises TypeError (api.py:210)",
 )
 def test_null_docs_is_treated_as_empty(route):
     route(one_team({"name": WORKSPACE, "docs": None}))
