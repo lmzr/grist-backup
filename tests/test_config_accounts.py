@@ -133,21 +133,20 @@ def test_duplicate_doc_ids_are_accepted():
     assert len(get(docs=[{"id": DOC_ID}, {"id": DOC_ID}]).docs) == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an account that is not a table reaches entry.get() and "
-    "raises AttributeError instead of ConfigError (config.py:126)",
-)
 def test_non_table_account_raises_config_error():
     with pytest.raises(ConfigError):
         get_account_config({"accounts": {ACCOUNT: "not a table"}}, ACCOUNT)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a non-list 'docs' is iterated blindly (config.py:140-141)",
-)
 @pytest.mark.parametrize("docs", ["text", {"id": DOC_ID}, 42])
 def test_non_list_docs_raises_config_error(docs):
     with pytest.raises(ConfigError):
         get(docs=docs)
+
+
+@pytest.mark.parametrize("doc", [42, "text", None])
+def test_non_table_doc_entry_raises_config_error(doc):
+    """A well-formed list whose elements are not tables -- the case the
+    non-list guard above cannot reach."""
+    with pytest.raises(ConfigError):
+        get(docs=[doc])

@@ -126,6 +126,10 @@ def get_account_config(config: dict, account_name: str) -> AccountConfig:
         msg = f"Account '{account_name}' not found in config. Available: {available}"
         raise ConfigError(msg)
 
+    if not isinstance(entry, dict):
+        msg = f"Account '{account_name}' must be a table, got {type(entry).__name__}"
+        raise ConfigError(msg)
+
     api_key = entry.get("api_key")
     if not api_key or not isinstance(api_key, str):
         msg = f"Account '{account_name}' missing required 'api_key' field"
@@ -139,8 +143,24 @@ def get_account_config(config: dict, account_name: str) -> AccountConfig:
     # Strip trailing slash from server URL
     server = server.rstrip("/")
 
+    docs_raw = entry.get("docs")
+    if docs_raw is None:
+        docs_raw = []
+    if not isinstance(docs_raw, list):
+        msg = (
+            f"Account '{account_name}' 'docs' must be a list of tables, "
+            f"got {type(docs_raw).__name__}"
+        )
+        raise ConfigError(msg)
+
     docs = []
-    for i, doc in enumerate(entry.get("docs", [])):
+    for i, doc in enumerate(docs_raw):
+        if not isinstance(doc, dict):
+            msg = (
+                f"Account '{account_name}' docs[{i}] must be a table, "
+                f"got {type(doc).__name__}"
+            )
+            raise ConfigError(msg)
         doc_id = doc.get("id")
         if not doc_id or not isinstance(doc_id, str):
             msg = f"Account '{account_name}' docs[{i}] missing required 'id' field"
