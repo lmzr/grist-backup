@@ -4,7 +4,6 @@ Central guarantee: the filesystem is untouched and `download_document`
 is never called, while the printed paths match a real run exactly.
 """
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -14,35 +13,6 @@ from grist_backup.api import DocMetadata
 from tests.conftest import ACCOUNT, DOC_ID, DOC_NAME
 
 pytestmark = pytest.mark.usefixtures("no_network")
-
-
-@pytest.fixture
-def run(monkeypatch):
-    """Invoke main() with the given argv tail."""
-
-    def _run(*argv):
-        monkeypatch.setattr(sys, "argv", ["grist-backup", *argv])
-        return cli.main()
-
-    return _run
-
-
-@pytest.fixture
-def recorder(monkeypatch, no_network):
-    """Install a download_document double; returns the recorded paths.
-
-    Depends on `no_network` so it always overrides that double, whatever
-    the fixture ordering.
-    """
-    paths = []
-
-    def _download(*, output_path, **kwargs):
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(b"")
-        paths.append(output_path)
-
-    monkeypatch.setattr(cli, "download_document", _download)
-    return paths
 
 
 def test_writes_nothing_at_all(run, config_file, backup_dir, capsys):

@@ -14,12 +14,14 @@ import email.message
 import io
 import json
 import socket
+import sys
 import urllib.error
 import urllib.request
 
 import pytest
 
 from grist_backup import cli
+from grist_backup.api import DownloadError
 
 ACCOUNT = "myaccount"
 DOC_ID = "aBcDeF1234567890"
@@ -79,6 +81,108 @@ def no_network(monkeypatch):
 
     for name in ("download_document", "fetch_account_docs", "fetch_doc_metadata"):
         monkeypatch.setattr(cli, name, forbidden(name))
+
+
+def toml_account(
+    name: str,
+    *,
+    docs: tuple = (),
+    discover: str | None = None,
+    server: str = SERVER,
+    api_key: str = API_KEY,
+) -> str:
+    """Render one `[accounts.<name>]` block, for the `config_file` body.
+
+    `docs` is a sequence of (id, name) pairs; a None name renders no `name`
+    key, which is how a doc without a config override is expressed.
+    `discover` is raw TOML -- "true" or an inline array of tables -- so a
+    test can express a malformed value as easily as a valid one.
+    """
+    lines = [f"[accounts.{name}]", f'api_key = "{api_key}"', f'server = "{server}"']
+    if discover is not None:
+        lines.append(f"discover = {discover}")
+    for doc_id, doc_name in docs:
+        lines.append("")
+        lines.append(f"[[accounts.{name}.docs]]")
+        lines.append(f'id = "{doc_id}"')
+        if doc_name is not None:
+            lines.append(f'name = "{doc_name}"')
+    return "\n".join(lines) + "\n\n"
+
+
+@pytest.fixture
+def run(monkeypatch):
+    """Invoke main() with the given argv tail."""
+
+    def _run(*argv):
+        monkeypatch.setattr(sys, "argv", ["grist-backup", *argv])
+        return cli.main()
+
+    return _run
+
+
+@pytest.fixture
+def recorder(monkeypatch, no_network):
+    """Install a download_document double; returns the recorded paths.
+
+    Depends on `no_network` so it always overrides that double, whatever
+    the fixture ordering.
+    """
+    paths = []
+
+    def _download(*, output_path, **kwargs):
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"")
+        paths.append(output_path)
+
+    monkeypatch.setattr(cli, "download_document", _download)
+    return paths
+
+
+class DownloadLog(list):
+    """The `download_document` calls a run made, in order.
+
+    Each item is the keyword dict the CLI passed. `fail_on` holds the doc
+    ids whose download must raise DownloadError -- the only way to reach
+    the partial-failure exit codes without a real network error.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.fail_on: set[str] = set()
+
+    @property
+    def ids(self) -> list[str]:
+        return [call["doc_id"] for call in self]
+
+    @property
+    def paths(self) -> list:
+        return [call["output_path"] for call in self]
+
+
+@pytest.fixture
+def downloader(monkeypatch, no_network):
+    """Install a recording download_document double; returns its call log.
+
+    A failing call is recorded before it raises, so a test can prove the
+    loop went on to the next document instead of stopping at the first
+    error. A succeeding one writes an empty file, so assertions can look
+    at what actually landed on disk.
+    """
+    calls = DownloadLog()
+
+    def _download(**kwargs):
+        calls.append(kwargs)
+        doc_id = kwargs["doc_id"]
+        if doc_id in calls.fail_on:
+            msg = f"HTTP 500 while downloading {doc_id}"
+            raise DownloadError(msg)
+        output_path = kwargs["output_path"]
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"")
+
+    monkeypatch.setattr(cli, "download_document", _download)
+    return calls
 
 
 # --------------------------------------------------------------------------

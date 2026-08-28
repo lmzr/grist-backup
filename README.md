@@ -408,10 +408,11 @@ uv run ruff format src/ tests/
 CI runs the same commands on Python 3.11 through 3.14
 (`.github/workflows/ci.yml`).
 
-`api.py` and `config.py` are fully covered; `cli.py` is covered at the level of
-filename building, output-path resolution, metadata resolution and `--dry-run`
-end to end. No test touches the network: `urlopen` is stubbed for the whole
-suite, and an unstubbed call fails the test rather than reaching out.
+`api.py`, `config.py` and `cli.py` are fully covered, statements and branches
+alike -- including `main()` end to end: argument parsing, the discovery priority
+ladder, the download loop and every exit code. No test touches the network:
+`urlopen` is stubbed for the whole suite, and an unstubbed call fails the test
+rather than reaching out.
 
 ### Deliberate behaviours
 
