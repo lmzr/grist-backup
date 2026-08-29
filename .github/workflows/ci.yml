@@ -33,3 +33,16 @@ jobs:
 
       - name: Test
         run: uv run pytest --cov=grist_backup --cov-report=term-missing
+
+  shell:
+    name: shellcheck (contrib/macos)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Lint shell
+        run: shellcheck --shell=sh contrib/macos/grist-backup-scheduled contrib/macos/install-launchagent.sh

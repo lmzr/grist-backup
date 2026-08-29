@@ -1,0 +1,206 @@
+#!/bin/sh
+#
+# grist-backup-scheduled -- run grist-backup unattended and report the outcome.
+#
+# Written for a launchd LaunchAgent (see install-launchagent.sh) but equally
+# usable by hand. It supplies the three things the CLI deliberately leaves out:
+# a log file, a wait for the network, and a macOS notification.
+#
+# Extra arguments go straight through to grist-backup, so
+#
+#     grist-backup-scheduled --dry-run
+#
+# exercises this entire script without downloading a single byte.
+#
+# Exit code is grist-backup's own: 0 success, 1 partial failure, 2 total
+# failure or configuration error.
+
+# The notification backends below are dispatched by name ("available_$backend"),
+# which ShellCheck cannot see; without this it reports every one of them as dead
+# code.
+# shellcheck disable=SC2329
+
+set -eu
+
+# ---------------------------------------------------------------------------
+# Configuration -- every value can be overridden from the environment.
+# ---------------------------------------------------------------------------
+
+# Path to the grist-backup executable. Resolved from PATH when unset.
+GRIST_BACKUP_BIN="${GRIST_BACKUP_BIN:-$(command -v grist-backup 2>/dev/null || true)}"
+
+# Config file to pass with -c. Empty means "let grist-backup search its
+# default locations" -- which this script makes deterministic by running from
+# $HOME, since the first candidate of that search is relative to the cwd.
+GRIST_BACKUP_CONFIG="${GRIST_BACKUP_CONFIG:-}"
+
+# Where the run log lives, and the size above which it is rotated to .1.
+GRIST_BACKUP_LOG_DIR="${GRIST_BACKUP_LOG_DIR:-$HOME/Library/Logs/grist-backup}"
+GRIST_BACKUP_LOG_MAX_BYTES="${GRIST_BACKUP_LOG_MAX_BYTES:-1048576}"
+
+# Waking from sleep, Wi-Fi is not up yet. Poll this URL until it answers,
+# for at most this many seconds. A URL that never answers only costs the
+# wait: the backup is attempted anyway, and grist-backup reports the real
+# network error far better than a guess made here could.
+GRIST_BACKUP_NET_PROBE="${GRIST_BACKUP_NET_PROBE:-https://docs.getgrist.com/status}"
+GRIST_BACKUP_NET_TIMEOUT="${GRIST_BACKUP_NET_TIMEOUT:-300}"
+
+# Application opened when the notification is clicked. Console.app is
+# read-only and follows the file live; any app name works.
+GRIST_BACKUP_LOG_VIEWER="${GRIST_BACKUP_LOG_VIEWER:-Console}"
+
+LOG="$GRIST_BACKUP_LOG_DIR/grist-backup.log"
+
+# ---------------------------------------------------------------------------
+# Notification backends, in order of preference. The first whose
+# available_<name> predicate succeeds is the one used, so the script degrades
+# gracefully: clickable notification with terminal-notifier, plain
+# notification without it, log-only on a machine that has neither.
+# ---------------------------------------------------------------------------
+
+NOTIFIERS='terminal_notifier osascript none'
+
+available_terminal_notifier() { command -v terminal-notifier >/dev/null 2>&1; }
+emit_terminal_notifier() {
+    # -execute fires reliably on click since terminal-notifier 3.0, and keeps
+    # working once this process is gone: macOS relaunches the bundle to handle
+    # the response, so a notification left overnight is still clickable in the
+    # morning.
+    #
+    # Backgrounded and never waited on, because the very first notification
+    # sent on a machine blocks until the user answers the system permission
+    # prompt. Synchronously, that would hang a 6 a.m. scheduled run until
+    # someone walked up to the Mac.
+    #
+    # -group makes each run replace the previous notification rather than pile
+    # onto it.
+    terminal-notifier \
+        -title "$1" \
+        -message "$2" \
+        -group "grist-backup" \
+        -execute "/usr/bin/open -a '$GRIST_BACKUP_LOG_VIEWER' '$LOG'" \
+        >/dev/null 2>&1 &
+}
+
+available_osascript() { command -v osascript >/dev/null 2>&1; }
+emit_osascript() {
+    # AppleScript cannot attach an action to a notification, so there is
+    # nothing to click: the log path goes into the text instead.
+    osascript \
+        -e "display notification $(applescript_string "$2 -- $LOG") with title $(applescript_string "$1")" \
+        >/dev/null 2>&1 || true
+}
+
+available_none() { return 0; }
+emit_none() { :; }
+
+applescript_string() {
+    printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+}
+
+# ---------------------------------------------------------------------------
+# Exit code -> notification wording. One row per code; the third column is
+# used when the run produced no "Done:" summary to quote.
+# ---------------------------------------------------------------------------
+
+STATUS_TABLE='0|Grist backup complete|All documents backed up
+1|Grist backup: partial failure|Some documents could not be backed up
+2|Grist backup failed|No document was backed up'
+
+status_field() {
+    # status_field <exit code> <column number>
+    printf '%s\n' "$STATUS_TABLE" |
+        awk -F'|' -v code="$1" -v col="$2" '$1 == code { print $col; exit }'
+}
+
+# ---------------------------------------------------------------------------
+# Logging and rotation
+# ---------------------------------------------------------------------------
+
+log_line() {
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$LOG"
+}
+
+rotate_log() {
+    [ -f "$LOG" ] || return 0
+    [ "$(( $(wc -c <"$LOG") ))" -gt "$GRIST_BACKUP_LOG_MAX_BYTES" ] || return 0
+    mv -f "$LOG" "$LOG.1"
+}
+
+wait_for_network() {
+    command -v curl >/dev/null 2>&1 || return 0
+    waited=0
+    while [ "$waited" -lt "$GRIST_BACKUP_NET_TIMEOUT" ]; do
+        if curl -sf -m 5 -o /dev/null "$GRIST_BACKUP_NET_PROBE"; then
+            [ "$waited" -eq 0 ] || log_line "Network reachable after ${waited}s."
+            return 0
+        fi
+        sleep 10
+        waited=$((waited + 10))
+    done
+    log_line "WARNING: $GRIST_BACKUP_NET_PROBE unreachable after ${waited}s; running anyway."
+}
+
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+
+mkdir -p "$GRIST_BACKUP_LOG_DIR"
+rotate_log
+
+notifier=none
+for backend in $NOTIFIERS; do
+    if "available_$backend"; then
+        notifier="$backend"
+        break
+    fi
+done
+notify() { "emit_$notifier" "$@"; }
+
+log_line "=== grist-backup-scheduled starting (notifications: $notifier) ==="
+
+if [ -z "$GRIST_BACKUP_BIN" ] || [ ! -x "$GRIST_BACKUP_BIN" ]; then
+    log_line "ERROR: grist-backup not found. Set GRIST_BACKUP_BIN to its path."
+    notify "$(status_field 2 2)" "grist-backup executable not found"
+    exit 2
+fi
+
+run_output=$(mktemp -t grist-backup-run)
+run_status=$(mktemp -t grist-backup-rc)
+trap '/bin/rm -f "$run_output" "$run_status"' EXIT INT TERM
+
+wait_for_network
+
+set -- --all "$@"
+[ -z "$GRIST_BACKUP_CONFIG" ] || set -- -c "$GRIST_BACKUP_CONFIG" "$@"
+
+log_line "Running: $GRIST_BACKUP_BIN $*"
+cd "$HOME"
+
+# The exit code is written to a file rather than read from the pipeline, whose
+# status would be tee's. tee keeps the log usable with `tail -f` during a run.
+# `set +e` is confined to the subshell the left-hand side of a pipeline runs
+# in, and is required: under errexit a non-zero grist-backup would abort the
+# group before its own exit code could be recorded.
+{
+    set +e
+    "$GRIST_BACKUP_BIN" "$@" 2>&1
+    printf '%s' "$?" >"$run_status"
+} | tee -a "$LOG" >"$run_output"
+
+code=$(cat "$run_status" 2>/dev/null || true)
+# Only reachable if the subshell was killed outright, e.g. by a signal.
+[ -n "$code" ] || code=2
+log_line "=== finished with exit code $code ==="
+
+# Prefer grist-backup's own tally ("Done: 4 succeeded, 0 failed") over the
+# generic wording, when the run got far enough to produce one.
+detail=$(sed -n 's/.*Done: //p' "$run_output" | tail -n 1)
+[ -n "$detail" ] || detail=$(status_field "$code" 3)
+[ -n "$detail" ] || detail="Exit code $code"
+
+title=$(status_field "$code" 2)
+[ -n "$title" ] || title="Grist backup finished (exit code $code)"
+
+notify "$title" "$detail"
+exit "$code"

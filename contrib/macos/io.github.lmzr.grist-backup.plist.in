@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Template for the grist-backup LaunchAgent. install-launchagent.sh fills the
+  @PLACEHOLDERS@ in and writes the result to ~/Library/LaunchAgents/.
+
+  launchd never expands "~", so every path here must be absolute; that is the
+  whole reason this file is a template rather than a ready-made plist.
+
+  StartCalendarInterval is what makes launchd the right tool on macOS: a
+  missed occurrence is remembered and the job runs as soon as the machine is
+  available again. cron simply skips it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@LABEL@</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@WRAPPER@</string>
+    </array>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key><integer>@WEEKDAY@</integer>
+        <key>Hour</key><integer>@HOUR@</integer>
+        <key>Minute</key><integer>@MINUTE@</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <!--
+      The wrapper sends its notification from a backgrounded child, which
+      normally outlives it only by a moment. Without this key launchd kills the
+      whole process group as soon as the wrapper exits, which can cut that
+      child off mid-delivery.
+    -->
+    <key>AbandonProcessGroup</key>
+    <true/>
+
+    <!-- A backup has no business competing with the user's own work. -->
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>LowPriorityIO</key>
+    <true/>
+    <key>Nice</key>
+    <integer>5</integer>
+
+    <!-- Crashes of the wrapper itself land here; the run log is separate. -->
+    <key>StandardOutPath</key>
+    <string>@LOG_DIR@/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOG_DIR@/launchd.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@PATH@</string>
+    </dict>
+</dict>
+</plist>

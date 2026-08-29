@@ -415,7 +415,84 @@ with lzma.open("backup.grist.xz") as src, open("backup.grist","wb") as dst:
 The resulting `.grist` is a standard SQLite database — inspectable with
 `sqlite3 backup.grist ".tables"` or any SQLite GUI.
 
-## Automation (cron)
+## Automation
+
+### macOS (launchd)
+
+**Do not use cron on macOS.** It has no catch-up: an occurrence falling while
+the Mac is asleep or powered off is silently skipped, and a weekly backup can
+go missing for weeks without leaving a trace. `launchd` remembers a missed
+`StartCalendarInterval` and runs the job as soon as the machine is available
+again.
+
+| At the scheduled time | cron | launchd agent |
+|---|---|---|
+| Mac awake | runs | runs |
+| Mac asleep | **skipped** | runs on wake |
+| Mac powered off | **skipped** | runs shortly after login |
+| Several occurrences missed | — | one catch-up run, not a burst |
+
+`contrib/macos/` holds everything needed:
+
+```bash
+contrib/macos/install-launchagent.sh                       # Monday 06:00
+contrib/macos/install-launchagent.sh --weekday 0 --hour 3  # Sunday 03:00
+contrib/macos/install-launchagent.sh --uninstall
+```
+
+It installs `grist-backup-scheduled` into `~/.local/bin`, generates a
+LaunchAgent into `~/Library/LaunchAgents`, and loads it. Re-running it just
+replaces the schedule.
+
+The wrapper supplies what this CLI deliberately leaves out — a log file at
+`~/Library/Logs/grist-backup/grist-backup.log`, rotated at 1 MiB; a wait for
+the network, since Wi-Fi is not up yet when a Mac wakes; and a macOS
+notification carrying the run's tally. With
+[`terminal-notifier`](https://github.com/julienXX/terminal-notifier) installed
+(`brew install terminal-notifier`) that notification is clickable and opens the
+log -- still so hours later, since macOS relaunches the tool to handle the
+click. Without it, a plain notification is sent instead, and the wrapper falls
+back to logging alone on a machine that has neither.
+
+Send one notification by hand after installing terminal-notifier and approve
+the macOS permission prompt, once: until that is done it waits on the prompt
+rather than returning, and nothing is delivered.
+
+```bash
+terminal-notifier -title 'grist-backup' -message 'Approve this prompt'
+```
+
+Arguments are passed straight through, so the whole thing can be rehearsed
+without downloading anything:
+
+```bash
+~/.local/bin/grist-backup-scheduled --dry-run
+```
+
+Settings are read from the environment — `GRIST_BACKUP_BIN`,
+`GRIST_BACKUP_CONFIG`, `GRIST_BACKUP_LOG_DIR`, `GRIST_BACKUP_LOG_MAX_BYTES`,
+`GRIST_BACKUP_NET_PROBE` (point it at your own server if self-hosted),
+`GRIST_BACKUP_NET_TIMEOUT`, `GRIST_BACKUP_LOG_VIEWER`. See the header of
+`contrib/macos/grist-backup-scheduled`.
+
+**One macOS trap worth knowing.** If `backup_dir` lives under `~/Documents`,
+`~/Desktop` or `~/Downloads`, macOS denies a launchd job write access without
+ever prompting — the backup fails silently while the same command works fine
+from a terminal. Force a run and read the log:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/io.github.lmzr.grist-backup
+tail -40 ~/Library/Logs/grist-backup/grist-backup.log
+```
+
+On a denial, grant Full Disk Access to the Python interpreter running
+grist-backup in System Settings → Privacy & Security → Full Disk Access.
+
+Inspecting the agent afterwards: `launchctl print gui/$(id -u)/io.github.lmzr.grist-backup`
+shows its state, last exit code and next fire date; System Settings → General →
+Login Items & Extensions lists it under "Allow in the Background".
+
+### cron (Linux and other Unix)
 
 Example daily backup of every account at 3 AM:
 
