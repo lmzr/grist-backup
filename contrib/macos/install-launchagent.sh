@@ -51,7 +51,9 @@ require_range() {
     case "$1" in
         ''|*[!0-9]*) die "$4 must be a number, got '$1'" ;;
     esac
-    [ "$1" -ge "$2" ] && [ "$1" -le "$3" ] || die "$4 must be between $2 and $3, got '$1'"
+    if [ "$1" -lt "$2" ] || [ "$1" -gt "$3" ]; then
+        die "$4 must be between $2 and $3, got '$1'"
+    fi
 }
 
 while [ $# -gt 0 ]; do

@@ -41,8 +41,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
 
+      # Pinned, and run through uv so a contributor gets byte-identical results
+      # locally. The runner's own shellcheck package is a different version and
+      # disagrees about which codes to emit.
       - name: Lint shell
-        run: shellcheck --shell=sh contrib/macos/grist-backup-scheduled contrib/macos/install-launchagent.sh
+        run: >
+          uvx --from shellcheck-py==0.11.0.1 shellcheck --shell=sh
+          contrib/macos/grist-backup-scheduled contrib/macos/install-launchagent.sh

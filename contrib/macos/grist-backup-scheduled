@@ -17,8 +17,9 @@
 
 # The notification backends below are dispatched by name ("available_$backend"),
 # which ShellCheck cannot see; without this it reports every one of them as dead
-# code.
-# shellcheck disable=SC2329
+# code. Both codes are needed: SC2317 is what ShellCheck 0.9 emits here, SC2329
+# what 0.11 renamed it to.
+# shellcheck disable=SC2317,SC2329
 
 set -eu
 
