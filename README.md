@@ -229,6 +229,31 @@ those is left to a future config option.
 If the discovery API call fails (network, auth…), the account is treated
 as failed: exit code 2 with `-a`, or skipped with a warning under `--all`.
 
+### Documents discovery cannot download
+
+Being able to *see* a document is not being able to *download* it. A document
+shared with you under partial access appears in the API listing, then answers
+`403` on the download endpoint; one deleted between the listing and its turn in
+the queue answers `404`. Neither is a backup failure — a nightly job would
+otherwise report a permanent error for a document that will never be
+downloadable.
+
+So during discovery, both statuses are logged as a warning, the document is
+skipped, and the run carries on:
+
+```text
+WARNING: [work] Skipping 'Org chart 2026' (id: abc123DEF456): no permission to download (HTTP 403)
+INFO: Done: 4 succeeded, 0 failed, 1 skipped (no access)
+```
+
+Skipped documents are counted apart and **do not affect the exit code**: a run
+whose documents were all skipped still exits 0.
+
+The tolerance applies to discovery only. A document listed in `docs` or passed
+to `-d` was asked for by name, so a `403` or a `404` on it remains a failure and
+degrades the exit code as any other download error would. Any other status
+(`500`, a connection error…) is a failure in both cases.
+
 ### Getting an API key
 
 In Grist: click your profile avatar (top right) → **Profile Settings** →
@@ -360,6 +385,10 @@ run would replace it silently.
 | 0 | All downloads succeeded |
 | 1 | Partial failure (some succeeded, some failed) |
 | 2 | Total failure or config/argument error |
+
+Documents a discovery run skipped for lack of access count in none of the
+three — see [Documents discovery cannot
+download](#documents-discovery-cannot-download).
 
 ## Decompressing `.grist.xz` files
 

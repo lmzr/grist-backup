@@ -4,6 +4,7 @@ import argparse
 import logging
 import re
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -34,6 +35,30 @@ from grist_backup.config import (
 logger = logging.getLogger("grist_backup")
 
 _UNSAFE_CHARS = re.compile(r"[\x00-\x1f/\\:*?\"<>|]+")
+
+# HTTP statuses that mean a discovered document is not ours to download, mapped
+# to the reason shown in the warning. Grist answers 403 for a document shared
+# with less than full access, and 404 for one that vanished between the
+# discovery listing and the download. Extending the policy is a line here.
+UNREACHABLE_DOC_STATUSES: dict[int, str] = {
+    403: "no permission to download",
+    404: "document not found",
+}
+
+
+@dataclass
+class AccountPlan:
+    """One account's resolved work: which docs, and how they were obtained.
+
+    `discovered` decides how a refused download is classified: a document the
+    API handed us was never asked for by name, so losing it is a warning; one
+    listed in the config was, so losing it is a failure.
+    """
+
+    name: str
+    account: AccountConfig
+    docs: list[tuple[DocRef, DocMetadata]]
+    discovered: bool
 
 
 def _sanitize(name: str) -> str:
@@ -286,9 +311,10 @@ def _resolve_account_docs(
     account: AccountConfig,
     *,
     cli_discover: bool,
-) -> list[tuple[DocRef, DocMetadata]]:
+) -> tuple[list[tuple[DocRef, DocMetadata]], bool]:
     """Return the effective docs list for an account, each paired with a
-    metadata hint (empty for explicit docs, populated for discovered).
+    metadata hint (empty for explicit docs, populated for discovered), and
+    whether that list came from discovery.
 
     Applies the priority: CLI --discover > config discover > explicit docs.
     Raises DiscoveryError if the discovery API call fails.
@@ -307,7 +333,7 @@ def _resolve_account_docs(
         scope = None
 
     if not use_discover:
-        return [(doc, DocMetadata()) for doc in account.docs]
+        return [(doc, DocMetadata()) for doc in account.docs], False
 
     if account.docs:
         logger.warning(
@@ -333,7 +359,7 @@ def _resolve_account_docs(
             logger.warning("[%s] No docs found for this account", account_name)
     else:
         logger.info("[%s] Discovered %d doc(s)", account_name, len(discovered))
-    return discovered
+    return discovered, True
 
 
 def _backup_account(
@@ -348,15 +374,20 @@ def _backup_account(
     no_history: bool,
     force_directory: bool,
     timestamp_format: str,
+    discovered: bool = False,
     dry_run: bool = False,
-) -> tuple[int, int]:
-    """Download all given docs for one account. Returns (succeeded, failed).
+) -> tuple[int, int, int]:
+    """Download all given docs for one account.
+
+    Returns (succeeded, failed, skipped). A skipped document is one discovery
+    listed but the server refuses to hand over; see UNREACHABLE_DOC_STATUSES.
 
     In dry-run mode nothing is written: each planned backup is printed on
     stdout and counted as succeeded.
     """
     succeeded = 0
     failed = 0
+    skipped = 0
     for doc, hint in docs:
         doc_name, subdir_parts = _resolve_doc_context(
             doc, account_name, account, subdirs, hint
@@ -389,11 +420,27 @@ def _backup_account(
             )
             succeeded += 1
         except DownloadError as exc:
-            logger.error(
-                "[%s] Failed to download '%s': %s", account_name, doc_name, exc
-            )
-            failed += 1
-    return succeeded, failed
+            reason = UNREACHABLE_DOC_STATUSES.get(exc.status) if discovered else None
+            if reason is None:
+                logger.error(
+                    "[%s] Failed to download '%s': %s", account_name, doc_name, exc
+                )
+                failed += 1
+            else:
+                # Discovery hands us every document the API lists, including
+                # ones shared without the right to download them. Not having
+                # those is expected, so it must not fail an otherwise complete
+                # run -- unlike a document the config asked for by name.
+                logger.warning(
+                    "[%s] Skipping '%s' (id: %s): %s (HTTP %d)",
+                    account_name,
+                    doc_name,
+                    doc.id,
+                    reason,
+                    exc.status,
+                )
+                skipped += 1
+    return succeeded, failed, skipped
 
 
 def main() -> int:
@@ -428,9 +475,7 @@ def main() -> int:
         return 2
 
     try:
-        account_plan: list[
-            tuple[str, AccountConfig, list[tuple[DocRef, DocMetadata]]]
-        ] = []
+        account_plan: list[AccountPlan] = []
         discovery_failures: list[str] = []
         if args.all_accounts:
             names = list_account_names(config)
@@ -440,7 +485,9 @@ def main() -> int:
             for name in names:
                 acc = get_account_config(config, name)
                 try:
-                    docs = _resolve_account_docs(name, acc, cli_discover=args.discover)
+                    docs, discovered = _resolve_account_docs(
+                        name, acc, cli_discover=args.discover
+                    )
                 except DiscoveryError as exc:
                     logger.error(
                         "[%s] Discovery failed: %s (skipping account)", name, exc
@@ -452,7 +499,7 @@ def main() -> int:
                         "Account '%s' has no docs to back up, skipping", name
                     )
                     continue
-                account_plan.append((name, acc, docs))
+                account_plan.append(AccountPlan(name, acc, docs, discovered))
         else:
             acc = get_account_config(config, args.account)
             if args.doc:
@@ -461,9 +508,10 @@ def main() -> int:
                     docs = [(match, DocMetadata())]
                 else:
                     docs = [(DocRef(id=args.doc, name=None), DocMetadata())]
+                discovered = False
             else:
                 try:
-                    docs = _resolve_account_docs(
+                    docs, discovered = _resolve_account_docs(
                         args.account, acc, cli_discover=args.discover
                     )
                 except DiscoveryError as exc:
@@ -476,7 +524,7 @@ def main() -> int:
                         args.account,
                     )
                     return 2
-            account_plan.append((args.account, acc, docs))
+            account_plan.append(AccountPlan(args.account, acc, docs, discovered))
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
@@ -491,7 +539,7 @@ def main() -> int:
         logger.error("Nothing to do (no accounts with docs)")
         return 2
 
-    total_docs = sum(len(docs) for _, _, docs in account_plan)
+    total_docs = sum(len(plan.docs) for plan in account_plan)
     force_directory = total_docs > 1
 
     if args.dry_run:
@@ -499,12 +547,13 @@ def main() -> int:
 
     total_succeeded = 0
     total_failed = 0
+    total_skipped = 0
 
-    for name, acc, docs in account_plan:
-        s, f = _backup_account(
-            account_name=name,
-            account=acc,
-            docs=docs,
+    for plan in account_plan:
+        s, f, k = _backup_account(
+            account_name=plan.name,
+            account=plan.account,
+            docs=plan.docs,
             output_arg=args.output,
             backup_dir=backup_dir,
             subdirs=subdirs,
@@ -512,18 +561,21 @@ def main() -> int:
             no_history=args.no_history,
             force_directory=force_directory,
             timestamp_format=timestamp_format,
+            discovered=plan.discovered,
             dry_run=args.dry_run,
         )
         total_succeeded += s
         total_failed += f
+        total_skipped += k
 
     if args.dry_run:
         _print_dry_run_summary(total_succeeded, len(discovery_failures))
     elif total_docs > 1 or discovery_failures:
         logger.info(
-            "Done: %d succeeded, %d failed%s",
+            "Done: %d succeeded, %d failed%s%s",
             total_succeeded,
             total_failed,
+            f", {total_skipped} skipped (no access)" if total_skipped else "",
             (
                 f", {len(discovery_failures)} account(s) skipped on discovery"
                 if discovery_failures

@@ -144,12 +144,15 @@ class DownloadLog(list):
 
     Each item is the keyword dict the CLI passed. `fail_on` holds the doc
     ids whose download must raise DownloadError -- the only way to reach
-    the partial-failure exit codes without a real network error.
+    the partial-failure exit codes without a real network error. `deny`
+    maps a doc id to the HTTP status the server refuses it with, for the
+    statuses the CLI classifies rather than merely counts.
     """
 
     def __init__(self):
         super().__init__()
         self.fail_on: set[str] = set()
+        self.deny: dict[str, int] = {}
 
     @property
     def ids(self) -> list[str]:
@@ -174,6 +177,10 @@ def downloader(monkeypatch, no_network):
     def _download(**kwargs):
         calls.append(kwargs)
         doc_id = kwargs["doc_id"]
+        status = calls.deny.get(doc_id)
+        if status is not None:
+            msg = f"HTTP {status} from {SERVER}/api/docs/{doc_id}/download: denied"
+            raise DownloadError(msg, status=status)
         if doc_id in calls.fail_on:
             msg = f"HTTP 500 while downloading {doc_id}"
             raise DownloadError(msg)

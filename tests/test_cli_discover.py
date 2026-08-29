@@ -86,26 +86,31 @@ def test_explicit_docs_are_returned_without_any_api_call(account):
     """`no_network` turns any API call into a failure, which is the point:
     a plain docs list must cost nothing."""
     doc = DocRef(id=DOC_ID, name=DOC_NAME)
-    result = cli._resolve_account_docs(ACCOUNT, account(docs=[doc]), cli_discover=False)
+    result, discovered = cli._resolve_account_docs(
+        ACCOUNT, account(docs=[doc]), cli_discover=False
+    )
     assert result == [(doc, DocMetadata())]
+    assert discovered is False
 
 
 def test_config_discover_true_scans_everything(account, discovery):
     calls = discovery(DISCOVERED)
-    result = cli._resolve_account_docs(
+    result, discovered = cli._resolve_account_docs(
         ACCOUNT, account(discover=True), cli_discover=False
     )
     assert result == DISCOVERED
+    assert discovered is True
     assert calls == [(SERVER, API_KEY, None)]
 
 
 def test_config_discover_list_passes_its_scope_through(account, discovery):
     scope = [DiscoverEntry(team=TEAM, workspaces=[WORKSPACE])]
     calls = discovery(DISCOVERED)
-    result = cli._resolve_account_docs(
+    result, discovered = cli._resolve_account_docs(
         ACCOUNT, account(discover=scope), cli_discover=False
     )
     assert result == DISCOVERED
+    assert discovered is True
     assert calls == [(SERVER, API_KEY, scope)]
 
 
@@ -122,17 +127,18 @@ def test_the_cli_flag_widens_a_config_scope(account, discovery):
 
 def test_the_cli_flag_overrides_an_explicit_docs_list(account, discovery):
     discovery(DISCOVERED)
-    result = cli._resolve_account_docs(
+    result, discovered = cli._resolve_account_docs(
         ACCOUNT,
         account(docs=[DocRef(id=DOC_ID, name=DOC_NAME)]),
         cli_discover=True,
     )
     assert result == DISCOVERED
+    assert discovered is True
 
 
 def test_explicit_docs_are_ignored_when_discovering(account, discovery, caplog):
     discovery(DISCOVERED)
-    result = cli._resolve_account_docs(
+    result, _ = cli._resolve_account_docs(
         ACCOUNT,
         account(docs=[DocRef(id=DOC_ID, name=DOC_NAME)], discover=True),
         cli_discover=False,
@@ -154,10 +160,9 @@ def test_an_empty_scoped_discovery_names_the_scope(account, discovery, caplog):
     """A typo in a team name shows up as an empty scope, not as an error."""
     scope = [DiscoverEntry(team=TEAM, workspaces=[WORKSPACE])]
     discovery([])
-    assert (
-        cli._resolve_account_docs(ACCOUNT, account(discover=scope), cli_discover=False)
-        == []
-    )
+    assert cli._resolve_account_docs(
+        ACCOUNT, account(discover=scope), cli_discover=False
+    ) == ([], True)
     assert (
         f"[{ACCOUNT}] No docs found in scope: team '{TEAM}' workspaces ['{WORKSPACE}']"
         in caplog.text
@@ -166,10 +171,9 @@ def test_an_empty_scoped_discovery_names_the_scope(account, discovery, caplog):
 
 def test_an_empty_unscoped_discovery_warns_generically(account, discovery, caplog):
     discovery([])
-    assert (
-        cli._resolve_account_docs(ACCOUNT, account(discover=True), cli_discover=False)
-        == []
-    )
+    assert cli._resolve_account_docs(
+        ACCOUNT, account(discover=True), cli_discover=False
+    ) == ([], True)
     assert f"[{ACCOUNT}] No docs found for this account" in caplog.text
     assert "in scope" not in caplog.text
 
